@@ -48,7 +48,12 @@ export default defineConfig(async () => ({
   server: {
     port: 1420,
     strictPort: true,
-    host: host || false,
+    // Bind IPv4 explicitly. `false` makes Vite listen on "localhost", which
+    // Node 17+ resolves to ::1 first — so the dev server ends up bound to the
+    // IPv6 loopback ONLY. Tauri's devUrl (http://localhost:1420) is probed by
+    // the Rust CLI over IPv4, which then sees nothing listening and spins on
+    // "Waiting for your frontend dev server to start" forever.
+    host: host || "127.0.0.1",
     hmr: host
       ? {
         protocol: "ws",
