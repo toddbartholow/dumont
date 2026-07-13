@@ -22,6 +22,18 @@ divider is the upstream project's changelog, retained for provenance.
   a choice commits on pointerup. Scrolling either list with the wheel no longer
   snaps it back, either.
 
+- **The outline could scroll a heading out from under your click.** Jumping to a
+  heading scrolls the document smoothly, and the outline follows the document, so
+  a second click made during that animation landed on a moving row and was
+  dropped. The outline now holds still while you are pressing it.
+
+- **Screen readers announced nothing while you arrowed through the command
+  palette.** Focus stays in the search box, so the results need
+  `aria-activedescendant` to report which row the cursor is on, and there was
+  none: Enter ran a command the user had never been told about. The palette is now
+  a proper combobox, its sections are named groups, and an empty result set is
+  announced rather than passing in silence.
+
 ## [0.1.1] - 2026-07-13
 
 ## [0.1.0] - 2026-07-13

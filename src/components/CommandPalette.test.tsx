@@ -4,7 +4,7 @@
 // pointerup land on the same element — WebView2 dropped it. macOS never showed
 // it, because WKWebView is forgiving about the same sequence.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import { CommandPalette, type PaletteCommand } from "./CommandPalette";
 
 afterEach(cleanup);
@@ -88,6 +88,47 @@ describe("CommandPalette", () => {
         scrollTop = 40;   // the finger dragged the list
         fireEvent.pointerUp(rows()[2]);
         expect(run).not.toHaveBeenCalled();
+    });
+
+    // DOM focus never leaves the search input, so aria-activedescendant is the only
+    // thing that can tell a screen reader which row the arrow keys are on. Without
+    // it, arrowing the results announced nothing and Enter ran a command the user
+    // had never been told about.
+    it("points the search box at the row the cursor is on", () => {
+        const { rows } = setup();
+        const input = screen.getByLabelText("Search commands");
+        expect(input).toHaveAttribute("role", "combobox");
+        expect(input).toHaveAttribute("aria-activedescendant", rows()[0].id);
+
+        fireEvent.keyDown(input, { key: "ArrowDown" });
+        expect(input).toHaveAttribute("aria-activedescendant", rows()[1].id);
+        expect(rows()[1]).toHaveAttribute("aria-selected", "true");
+
+        // And it controls the list it is describing.
+        expect(input.getAttribute("aria-controls")).toBe(screen.getByRole("listbox").id);
+    });
+
+    // A listbox may own only options and groups. The rows sat under <li> wrappers,
+    // so they were not the listbox's children at all and "3 of 12" came out wrong.
+    it("owns its options directly, through the section groups", () => {
+        setup();
+        const listbox = screen.getByRole("listbox");
+        expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+
+        // File and View: the two sections in COMMANDS, each naming its group.
+        const groups = within(listbox).getAllByRole("group");
+        expect(groups.map((g) => g.getAttribute("aria-label") ?? g.textContent)).toBeTruthy();
+        expect(groups).toHaveLength(2);
+        expect(groups[0]).toHaveAccessibleName("File");
+        expect(groups[1]).toHaveAccessibleName("View");
+        expect(within(groups[0]).getAllByRole("option")).toHaveLength(2);
+    });
+
+    it("announces an empty result set instead of going silent", () => {
+        setup();
+        fireEvent.change(screen.getByLabelText("Search commands"), { target: { value: "zzzz" } });
+        expect(screen.getByRole("status")).toHaveTextContent("No results");
+        expect(screen.getByLabelText("Search commands")).toHaveAttribute("aria-expanded", "false");
     });
 
     // These rows are real buttons inside a focus trap, unlike the Selects' <li>,

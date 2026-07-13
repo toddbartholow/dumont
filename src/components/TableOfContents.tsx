@@ -67,9 +67,31 @@ export function TableOfContents({
         return headings.map((h, i) => ({ h, i })).filter(({ h }) => h.text.toLowerCase().includes(q));
     }, [headings, filter]);
 
-    // Keep the active row in view when activeHeadingIdx changes
+    // Keep the active row in view when activeHeadingIdx changes — unless a press is
+    // in progress in here, in which case moving the list would move the row out
+    // from under it. A click only fires where pointerdown and pointerup agree, so
+    // the press would be dropped (WebView2 is strict about this; WKWebView hides
+    // it), and the user's second click would do nothing.
+    //
+    // Not hypothetical: clicking a heading dispatches goto-line, and the preview
+    // answers it with a SMOOTH scroll. activeLine tracks the top of the viewport,
+    // so it changes all the way through that animation, and this effect drags the
+    // outline along with it. Click one heading and then quickly click another and
+    // the second row is moving as you press it.
+    const pressInPanelRef = useRef(false);
     useEffect(() => {
-        if (activeHeadingIdx === -1) return;
+        if (!isOpen) return;
+        const endPress = () => { pressInPanelRef.current = false; };
+        document.addEventListener("pointerup", endPress);
+        document.addEventListener("pointercancel", endPress);
+        return () => {
+            document.removeEventListener("pointerup", endPress);
+            document.removeEventListener("pointercancel", endPress);
+        };
+    }, [isOpen]);
+
+    useEffect(() => {
+        if (activeHeadingIdx === -1 || pressInPanelRef.current) return;
         const el = panelRef.current?.querySelector<HTMLElement>(`[data-toc-idx="${activeHeadingIdx}"]`);
         el?.scrollIntoView({ block: "nearest" });
     }, [activeHeadingIdx]);
@@ -154,7 +176,12 @@ export function TableOfContents({
             )}
 
             {/* Content */}
-            <nav className="flex-1 min-h-0 overflow-y-auto" aria-label="Document headings">
+            <nav
+                className="flex-1 min-h-0 overflow-y-auto"
+                aria-label="Document headings"
+                // Primary button only, matching what click itself would have done.
+                onPointerDownCapture={(e) => { if (e.button === 0) pressInPanelRef.current = true; }}
+            >
                 {headings.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-8 text-[var(--text-secondary)] text-sm gap-2 px-4 text-center">
                         <span aria-hidden="true" className="material-symbols-outlined text-[40px] text-[var(--text-muted)]">format_list_bulleted</span>

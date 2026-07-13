@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { attachFocusTrap } from "../utils/focusTrap";
 
 export interface PaletteCommand {
@@ -107,6 +107,11 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
     // The list's scrollTop when the pointer went down on a row, so pointerup can
     // tell a choice from a drag-scroll.
     const pressScrollRef = useRef<number | null>(null);
+
+    const baseId = useId();
+    const listboxId = `${baseId}-listbox`;
+    const optionId = (i: number) => `${baseId}-opt-${i}`;
+    const sectionId = (section: string) => `${baseId}-sec-${section.replace(/\W+/g, "-")}`;
 
     // Reset state on open
     useEffect(() => {
@@ -254,8 +259,19 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
             >
                 <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--border)]">
                     <span className="material-symbols-outlined text-[var(--text-secondary)]">search</span>
+                    {/* An editable combobox (WAI-ARIA APG). DOM focus never leaves
+                        this input: the arrow keys move a cursor through the rows
+                        below without moving focus, so aria-activedescendant is the
+                        only thing that can tell a screen reader which row is
+                        current. Without it, arrowing the list announced nothing at
+                        all, and Enter ran a command the user was never told about. */}
                     <input
                         type="text"
+                        role="combobox"
+                        aria-expanded={ranked.length > 0}
+                        aria-controls={listboxId}
+                        aria-activedescendant={ranked.length > 0 ? optionId(activeIdx) : undefined}
+                        aria-autocomplete="list"
                         value={query}
                         // Re-ranking resets the cursor to the first row, which has
                         // to be scrolled back to even if the last thing that moved
@@ -268,10 +284,17 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
                     <kbd className="px-1.5 py-0.5 text-[11px] font-mono rounded border border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-muted)]">Esc</kbd>
                 </div>
 
+                {/* A listbox may own only options and groups. These <li> wrappers
+                    are markup scaffolding, so they are marked presentational and
+                    drop out of the accessibility tree: without that, the listbox
+                    owned a pile of listitems, the rows were not its children at
+                    all, and "3 of 12" came out wrong or not at all. */}
                 <ul
                     ref={listRef}
+                    id={listboxId}
                     className="max-h-[420px] overflow-y-auto py-1"
                     role="listbox"
+                    aria-label="Results"
                     // Stamped here, on the LIST, not on each row: a press that lands
                     // on a section header (or on a row it then drags off) must still
                     // be a press this list knows about, or some earlier gesture's
@@ -282,21 +305,29 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
                     }}
                 >
                     {ranked.length === 0 ? (
-                        <li className="px-4 py-6 text-center text-sm text-[var(--text-secondary)]">No results</li>
+                        <li role="presentation" className="px-4 py-6 text-center text-sm text-[var(--text-secondary)]">
+                            {/* Announced when it appears: the results vanishing out
+                                from under a query is silent otherwise. */}
+                            <span role="status">No results</span>
+                        </li>
                     ) : grouped.map((g) => (
-                        <li key={g.section}>
-                            <div className="px-4 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                        <li role="presentation" key={g.section}>
+                            <div id={sectionId(g.section)} className="px-4 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                 {g.section}
                             </div>
-                            <ul>
+                            {/* The section heading names the group, so a screen
+                                reader says which section a row belongs to instead of
+                                reading the heading as loose text between options. */}
+                            <ul role="group" aria-labelledby={sectionId(g.section)}>
                                 {g.items.map((cmd) => {
                                     runningIdx++;
                                     const idx = runningIdx;
                                     const active = idx === activeIdx;
                                     return (
-                                        <li key={cmd.id}>
+                                        <li role="presentation" key={cmd.id}>
                                             <button
                                                 role="option"
+                                                id={optionId(idx)}
                                                 aria-selected={active}
                                                 data-idx={idx}
                                                 // pointerEnter, not mouseEnter. Cancelling
