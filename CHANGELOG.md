@@ -11,6 +11,8 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-07-13
+
 ## [0.1.0] - 2026-07-13
 
 The first release of Dumont.
