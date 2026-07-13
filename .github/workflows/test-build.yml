@@ -2,22 +2,54 @@ name: Test Build
 
 # Manual TEST builds, for trying changes on a real machine without heating up
 # a dev laptop and without cutting a release. Produces the Windows installers
-# as run ARTIFACTS only: Actions tab -> Test Build -> Run workflow, then
-# download the zip from the run page (collaborators only; nothing public, no
-# tag, no version bump, no updater manifest — the in-app updater cannot see
-# these builds). For a real release use release.yml.
+# and the universal macOS .dmg as run ARTIFACTS only: Actions tab -> Test Build
+# -> Run workflow, then download the zip from the run page (collaborators only;
+# nothing public, no tag, no version bump, no updater manifest, so the in-app
+# updater cannot see these builds). For a real release use release.yml.
+#
+# This is also the only rehearsal for release.yml's bundling step. CI compiles
+# and tests, but it never runs `tauri build`, so a break in the bundle (a bad
+# target, a missing Rust toolchain, an unsigned updater artifact) shows up here
+# or not at all, and the alternative to finding it here is finding it halfway
+# through a public release.
 on:
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: '--target x86_64-pc-windows-msvc'
+            rust-targets: ''
+            artifact: dumont-windows-x64-test
+            paths: |
+              src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
+              src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          # Mirrors the release matrix exactly: one fat .dmg for both Intel and
+          # Apple Silicon. Both Rust targets have to be installed or the
+          # universal binary cannot link. macos-latest is Apple Silicon, so
+          # without the explicit target this would quietly build arm64 only,
+          # which is the bug this leg exists to catch.
+          - platform: macos-latest
+            args: '--target universal-apple-darwin'
+            rust-targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
+            artifact: dumont-macos-universal-test
+            paths: |
+              src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+
+    runs-on: ${{ matrix.platform }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -35,20 +67,36 @@ jobs:
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build Windows bundles
+      - name: Build bundles
         # createUpdaterArtifacts is on in tauri.conf.json, so the build needs
         # the signing key even though these artifacts never reach the updater.
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
-        run: bun run tauri build --target x86_64-pc-windows-msvc
+        run: bun run tauri build ${{ matrix.args }}
+
+      # Verify the .dmg really is universal. `tauri build` succeeds either way,
+      # so an arm64-only bundle would otherwise sail through this whole leg and
+      # only surface as an Intel user unable to open the app.
+      - name: Assert the macOS binary is universal
+        if: matrix.platform == 'macos-latest'
+        run: |
+          set -euo pipefail
+          # Globbed, not hardcoded: the bundle is "Dumont.app" but the binary
+          # inside it is lowercase "dumont", and pinning either name means a
+          # rename turns this check into a no-op instead of a failure.
+          BIN=$(ls src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app/Contents/MacOS/* | head -1)
+          echo "Inspecting $BIN"
+          file "$BIN"
+          ARCHS=$(lipo -archs "$BIN")
+          echo "Architectures: $ARCHS"
+          grep -q "x86_64" <<< "$ARCHS" || { echo "::error::x86_64 slice missing: Intel Macs cannot run this"; exit 1; }
+          grep -q "arm64"  <<< "$ARCHS" || { echo "::error::arm64 slice missing: Apple Silicon cannot run this"; exit 1; }
 
       - name: Upload installers as run artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dumont-windows-x64-test
-          path: |
-            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
-            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.paths }}
           if-no-files-found: error
           retention-days: 14
