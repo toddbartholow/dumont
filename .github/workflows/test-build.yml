@@ -39,6 +39,16 @@ jobs:
             artifact: dumont-macos-universal-test
             paths: |
               src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          # No --target, so the bundles land in target/release, not under a
+          # triple. 22.04 to match release.yml: see the glibc note there.
+          - platform: ubuntu-22.04
+            args: ''
+            rust-targets: ''
+            artifact: dumont-linux-x64-test
+            paths: |
+              src-tauri/target/release/bundle/deb/*.deb
+              src-tauri/target/release/bundle/rpm/*.rpm
+              src-tauri/target/release/bundle/appimage/*.AppImage
 
     runs-on: ${{ matrix.platform }}
 
@@ -50,6 +60,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust-targets }}
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -92,6 +108,23 @@ jobs:
           echo "Architectures: $ARCHS"
           grep -q "x86_64" <<< "$ARCHS" || { echo "::error::x86_64 slice missing: Intel Macs cannot run this"; exit 1; }
           grep -q "arm64"  <<< "$ARCHS" || { echo "::error::arm64 slice missing: Apple Silicon cannot run this"; exit 1; }
+
+      # The whole reason Linux bundles on 22.04 is the glibc floor, and nothing
+      # about a green build states what that floor actually came out as. Pin it:
+      # if someone "modernises" the runner to 24.04, the bundles keep building
+      # and simply stop starting on Ubuntu 22.04 and Debian 12, which is a bug
+      # that surfaces as a user bug report, not as a red build.
+      - name: Assert the Linux binary's glibc floor
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          set -euo pipefail
+          BIN=src-tauri/target/release/dumont
+          MAX=$(objdump -T "$BIN" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/GLIBC_//' | sort -V | tail -1)
+          echo "Highest glibc symbol required: $MAX (ceiling 2.35, Ubuntu 22.04)"
+          if [ "$(printf '%s\n2.35\n' "$MAX" | sort -V | tail -1)" != "2.35" ]; then
+            echo "::error::needs glibc $MAX, above 22.04's 2.35: will not start on Ubuntu 22.04 or Debian 12"
+            exit 1
+          fi
 
       - name: Upload installers as run artifacts
         uses: actions/upload-artifact@v4
