@@ -112,6 +112,30 @@ describe("Select", () => {
         expect(onChange).toHaveBeenCalledWith("cherry");
     });
 
+    // Assistive technology emits no pointer events: it activates through the
+    // platform a11y API, which dispatches a SIMULATED click. VoiceOver's VO+Space,
+    // browse-mode Enter in NVDA/JAWS and "click Cherry" in Voice Control all land
+    // here and nowhere else, so committing only on pointerup left them unable to
+    // choose an option. A simulated click carries detail 0; a real one counts up.
+    it("commits when assistive technology activates the option", () => {
+        const onChange = vi.fn();
+        render(<Select label="Fruit" value="apple" options={OPTIONS} onChange={onChange} />);
+        fireEvent.click(screen.getByRole("combobox"));
+        fireEvent.click(screen.getAllByRole("option")[2], { detail: 0 });
+        expect(onChange).toHaveBeenCalledWith("cherry");
+    });
+
+    it("does not commit twice when a real pointer click follows its own pointerup", () => {
+        const onChange = vi.fn();
+        render(<Select label="Fruit" value="apple" options={OPTIONS} onChange={onChange} />);
+        fireEvent.click(screen.getByRole("combobox"));
+        const cherry = screen.getAllByRole("option")[2];
+        fireEvent.pointerDown(cherry);
+        fireEvent.pointerUp(cherry);
+        fireEvent.click(cherry, { detail: 1 });   // the trailing real click
+        expect(onChange).toHaveBeenCalledTimes(1);
+    });
+
     // The other half of the same bug: hover used to scrollIntoView, which is what
     // moved the row out from under the press in the first place. An option the
     // pointer is on is visible by definition — only the keyboard cursor may scroll.

@@ -335,13 +335,13 @@ export function Select<T extends string>({ label, value, options, onChange, prev
                                 role="option"
                                 aria-selected={isSelected}
                                 data-active={i === activeIndex}
-                                // Commit on pointerup, NOT on click. A click only
-                                // fires when pointerdown and pointerup land on the
-                                // same element, so anything that moves the row
-                                // between the two (a scroll, a reflow) silently
-                                // eats the selection. WKWebView was forgiving
-                                // enough to hide that; WebView2 was not, and
-                                // Windows users could not choose an option at all.
+                                // Pointer input commits on pointerup, NOT on click. A
+                                // click only fires when pointerdown and pointerup
+                                // land on the same element, so anything that moves
+                                // the row between the two (a scroll, a reflow)
+                                // silently eats the selection. WKWebView was
+                                // forgiving enough to hide that; WebView2 was not,
+                                // and Windows users could not choose an option.
                                 onPointerDown={(e) => {
                                     // Focus stays on the trigger (the whole control
                                     // is driven by aria-activedescendant), and the
@@ -358,6 +358,18 @@ export function Select<T extends string>({ label, value, options, onChange, prev
                                     pressScrollRef.current = null;
                                     if (!scrolled) commit(i);
                                 }}
+                                // Assistive technology does not emit pointer events.
+                                // It activates an element through the platform a11y
+                                // API, which bottoms out in a SIMULATED click:
+                                // VoiceOver's VO+Space, browse-mode Enter in
+                                // NVDA/JAWS, and "click Dracula" in Voice Control
+                                // all arrive here and nowhere else. Committing only
+                                // on pointerup left them no way to choose an option
+                                // at all. detail is 0 for a synthesised click and
+                                // counts up for a real one, so this admits exactly
+                                // the events pointerup cannot see, and the pointer
+                                // never commits twice.
+                                onClick={(e) => { if (e.detail === 0) commit(i); }}
                                 // moveActive, not setActiveIndex: hovering has to
                                 // preview too, or the option announced as active
                                 // and the theme actually applied drift apart.
