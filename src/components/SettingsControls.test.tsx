@@ -112,6 +112,44 @@ describe("Select", () => {
         expect(onChange).toHaveBeenCalledWith("cherry");
     });
 
+    // pointerup fires for every mouse button; click fired for none but the
+    // primary. Committing on pointerup without this guard turned a right-click or
+    // a middle-click on an option into a selection.
+    it("commits on the primary button only", () => {
+        const onChange = vi.fn();
+        render(<Select label="Fruit" value="apple" options={OPTIONS} onChange={onChange} />);
+        fireEvent.click(screen.getByRole("combobox"));
+        const cherry = screen.getAllByRole("option")[2];
+
+        for (const button of [1, 2]) {   // middle, secondary
+            fireEvent.pointerDown(cherry, { button });
+            fireEvent.pointerUp(cherry, { button });
+        }
+        expect(onChange).not.toHaveBeenCalled();
+    });
+
+    // The press is stamped on the list, and cleared whenever it ends anywhere. A
+    // stamp left behind by a gesture that ended outside the list reads exactly
+    // like a fresh one, so the NEXT release over an option committed an option the
+    // user never pressed: press the trigger to dismiss the list, slip a few pixels
+    // onto the first option as you release, and the theme changed.
+    it("does not commit a press that began outside the list", () => {
+        const onChange = vi.fn();
+        render(<Select label="Fruit" value="apple" options={OPTIONS} onChange={onChange} />);
+        const trigger = screen.getByRole("combobox");
+        fireEvent.click(trigger);
+
+        // A press on an option, abandoned by releasing off the list.
+        fireEvent.pointerDown(screen.getAllByRole("option")[2]);
+        fireEvent.pointerUp(trigger);
+        expect(onChange).not.toHaveBeenCalled();
+
+        // The stamp is gone, so this release cannot borrow it.
+        fireEvent.pointerDown(trigger);
+        fireEvent.pointerUp(screen.getAllByRole("option")[0]);
+        expect(onChange).not.toHaveBeenCalled();
+    });
+
     // Assistive technology emits no pointer events: it activates through the
     // platform a11y API, which dispatches a SIMULATED click. VoiceOver's VO+Space,
     // browse-mode Enter in NVDA/JAWS and "click Cherry" in Voice Control all land

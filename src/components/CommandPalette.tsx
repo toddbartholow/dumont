@@ -130,10 +130,21 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
                 onClose();
             }
         };
+        // End the press wherever it ends. A row's pointerup clears its own stamp,
+        // but a press released outside the list, or cancelled because a touch
+        // became a pan, would leave it behind — and a stale stamp reads exactly
+        // like a fresh one, so the next release over a row would run a command the
+        // user never pressed. These fire after React's handlers, which sit on the
+        // root container, so a row's pointerup still sees its stamp.
+        const endPress = () => { pressScrollRef.current = null; };
         document.addEventListener("keydown", onKey);
+        document.addEventListener("pointerup", endPress);
+        document.addEventListener("pointercancel", endPress);
         return () => {
             detach();
             document.removeEventListener("keydown", onKey);
+            document.removeEventListener("pointerup", endPress);
+            document.removeEventListener("pointercancel", endPress);
         };
     }, [isOpen, onClose]);
 
@@ -179,6 +190,13 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
     // range, triggering the same setState-in-effect pattern that caused the
     // earlier "Maximum update depth" crash.
     useEffect(() => {
+        // This is where the cursor is actually forced back to the top, so this is
+        // where the scroll has to be re-armed: a hover may have disarmed it, and
+        // the results can shrink out from under it without a keystroke (the items
+        // prop carries the document's headings, which recompute on their own).
+        // Harmless when nothing clamps, since the effect below only runs if
+        // activeIdx really changed.
+        scrollActiveRef.current = true;
         setActiveIdx((prev) => (prev >= ranked.length ? 0 : prev));
     }, [ranked.length]);
 
@@ -250,7 +268,19 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
                     <kbd className="px-1.5 py-0.5 text-[11px] font-mono rounded border border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-muted)]">Esc</kbd>
                 </div>
 
-                <ul ref={listRef} className="max-h-[420px] overflow-y-auto py-1" role="listbox">
+                <ul
+                    ref={listRef}
+                    className="max-h-[420px] overflow-y-auto py-1"
+                    role="listbox"
+                    // Stamped here, on the LIST, not on each row: a press that lands
+                    // on a section header (or on a row it then drags off) must still
+                    // be a press this list knows about, or some earlier gesture's
+                    // stamp is still sitting there and the NEXT release over a row
+                    // reads it and runs that command.
+                    onPointerDownCapture={(e) => {
+                        pressScrollRef.current = e.button === 0 ? (listRef.current?.scrollTop ?? 0) : null;
+                    }}
+                >
                     {ranked.length === 0 ? (
                         <li className="px-4 py-6 text-center text-sm text-[var(--text-secondary)]">No results</li>
                     ) : grouped.map((g) => (
@@ -269,24 +299,39 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
                                                 role="option"
                                                 aria-selected={active}
                                                 data-idx={idx}
-                                                onMouseEnter={() => { scrollActiveRef.current = false; setActiveIdx(idx); }}
+                                                // pointerEnter, not mouseEnter. Cancelling
+                                                // pointerdown suppresses the compatibility mouse
+                                                // events until the press ends, so mouseEnter went
+                                                // deaf mid-drag: press row 2, drag to row 6, and
+                                                // row 2 stayed highlighted while row 6 was the one
+                                                // that ran. Pointer events are not suppressed.
+                                                onPointerEnter={() => { scrollActiveRef.current = false; setActiveIdx(idx); }}
+                                                // Tab moves the cursor with it, so Enter, the
+                                                // highlight and aria-selected agree on one row.
+                                                onFocus={() => setActiveIdx(idx)}
                                                 // Pointer input commits on pointerup, NOT on the
                                                 // synthesised click: a click only fires when
                                                 // pointerdown and pointerup land on the same
                                                 // element, so any row movement between the two
                                                 // silently eats the command.
                                                 onPointerDown={(e) => {
+                                                    // Primary button only. pointerup fires for EVERY
+                                                    // button, where click fired for none but the
+                                                    // primary, so without this a right-click or a
+                                                    // middle-click on a row would run its command.
+                                                    if (e.button !== 0) return;
                                                     // Focus stays in the search box. Not for touch:
                                                     // preventing it there kills panning.
                                                     if (e.pointerType !== "touch") e.preventDefault();
-                                                    pressScrollRef.current = listRef.current?.scrollTop ?? 0;
                                                 }}
-                                                onPointerUp={() => {
+                                                onPointerUp={(e) => {
+                                                    if (e.button !== 0) return;
                                                     // A list that scrolled under the press was being
-                                                    // dragged, not chosen from.
-                                                    const scrolled = pressScrollRef.current !== (listRef.current?.scrollTop ?? 0);
+                                                    // dragged, not chosen from. A null stamp means
+                                                    // the press did not begin in this list at all.
+                                                    const press = pressScrollRef.current;
                                                     pressScrollRef.current = null;
-                                                    if (!scrolled) run(cmd);
+                                                    if (press !== null && press === (listRef.current?.scrollTop ?? 0)) run(cmd);
                                                 }}
                                                 // Unlike the Selects' <li>, these rows are real
                                                 // buttons inside a focus trap, so Tab reaches them

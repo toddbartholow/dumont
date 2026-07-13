@@ -240,13 +240,28 @@ export function Select<T extends string>({ label, value, options, onChange, prev
 
     // Close on an outside click. Pointerdown (not click) so it fires before the
     // trigger's own click handler would re-open the list.
+    //
+    // The same effect ends the press. An option's pointerup clears its own stamp,
+    // but every OTHER way a press can end (released outside the list, released on
+    // the trigger, or cancelled because a touch became a pan) would leave the
+    // stamp behind, and a stale stamp is indistinguishable from a fresh one: the
+    // next release over an option would read it and commit an option the user
+    // never pressed. These fire after React's own handlers, which sit on the root
+    // container, so an option's pointerup still sees its stamp.
     useEffect(() => {
         if (!isOpen) return;
         const onPointerDown = (e: PointerEvent) => {
             if (rootRef.current && !rootRef.current.contains(e.target as Node)) cancel();
         };
+        const endPress = () => { pressScrollRef.current = null; };
         document.addEventListener("pointerdown", onPointerDown);
-        return () => document.removeEventListener("pointerdown", onPointerDown);
+        document.addEventListener("pointerup", endPress);
+        document.addEventListener("pointercancel", endPress);
+        return () => {
+            document.removeEventListener("pointerdown", onPointerDown);
+            document.removeEventListener("pointerup", endPress);
+            document.removeEventListener("pointercancel", endPress);
+        };
     }, [isOpen, cancel]);
 
     // Open upward when there isn't room below (the gear panel sits near the top
@@ -322,6 +337,15 @@ export function Select<T extends string>({ label, value, options, onChange, prev
                     id={listboxId}
                     role="listbox"
                     aria-labelledby={labelId}
+                    // Stamped here, on the LIST, rather than on each option: a press
+                    // that lands between rows (or on a row, then drags off one) must
+                    // still be a press this list knows about, or the stamp from some
+                    // earlier gesture is still sitting there and the NEXT release
+                    // over a row reads it and commits. Cleared whenever the press
+                    // ends, wherever it ends (see the effect above).
+                    onPointerDownCapture={(e) => {
+                        pressScrollRef.current = e.button === 0 ? (listRef.current?.scrollTop ?? 0) : null;
+                    }}
                     // z-[80] clears the settings panel (z-[70]) it opens inside of.
                     className={`absolute left-[80px] right-0 z-[80] max-h-[min(240px,40vh)] overflow-y-auto py-1 bg-[var(--bg-secondary)] border border-[var(--border)] rounded-[var(--radius-md)] shadow-2xl ${flipUp ? "bottom-[calc(100%+4px)]" : "top-[calc(100%+4px)]"
                         }`}
@@ -343,20 +367,27 @@ export function Select<T extends string>({ label, value, options, onChange, prev
                                 // forgiving enough to hide that; WebView2 was not,
                                 // and Windows users could not choose an option.
                                 onPointerDown={(e) => {
+                                    // Primary button only. pointerup fires for EVERY
+                                    // button, where click fired for none but the
+                                    // primary, so without this a right-click or a
+                                    // middle-click on an option would commit it.
+                                    if (e.button !== 0) return;
                                     // Focus stays on the trigger (the whole control
                                     // is driven by aria-activedescendant), and the
                                     // press doesn't start a text selection. Not for
                                     // touch: preventing it there kills panning.
                                     if (e.pointerType !== "touch") e.preventDefault();
-                                    pressScrollRef.current = listRef.current?.scrollTop ?? 0;
                                 }}
-                                onPointerUp={() => {
+                                onPointerUp={(e) => {
+                                    if (e.button !== 0) return;
                                     // A list that scrolled under the press was being
                                     // dragged, not chosen from: releasing over a row
-                                    // you only scrolled past is not a selection.
-                                    const scrolled = pressScrollRef.current !== (listRef.current?.scrollTop ?? 0);
+                                    // you only scrolled past is not a selection. A
+                                    // null stamp means the press did not begin in
+                                    // this list at all, which is not one either.
+                                    const press = pressScrollRef.current;
                                     pressScrollRef.current = null;
-                                    if (!scrolled) commit(i);
+                                    if (press !== null && press === (listRef.current?.scrollTop ?? 0)) commit(i);
                                 }}
                                 // Assistive technology does not emit pointer events.
                                 // It activates an element through the platform a11y

@@ -30,12 +30,40 @@ describe("CommandPalette", () => {
         expect(run).toHaveBeenCalled();
     });
 
+    // pointerup fires for every mouse button; click fired for none but the
+    // primary. Without the guard, middle-clicking a row ran its command.
+    it("runs a command on the primary button only", () => {
+        const run = vi.fn();
+        const { rows } = setup([...COMMANDS.slice(0, 2), { id: "x", label: "Export", section: "File", run }]);
+        for (const button of [1, 2]) {   // middle, secondary
+            fireEvent.pointerDown(rows()[2], { button });
+            fireEvent.pointerUp(rows()[2], { button });
+        }
+        expect(run).not.toHaveBeenCalled();
+    });
+
+    // A press stamped by a gesture that ended elsewhere reads like a fresh one, so
+    // the next release over a row would run a command nobody pressed.
+    it("does not run a command from a press that began outside the list", () => {
+        const run = vi.fn();
+        const { rows } = setup([...COMMANDS.slice(0, 2), { id: "x", label: "Export", section: "File", run }]);
+        const input = screen.getByLabelText("Search commands");
+
+        fireEvent.pointerDown(rows()[0]);   // a press on a row...
+        fireEvent.pointerUp(input);         // ...abandoned off the list
+        expect(run).not.toHaveBeenCalled();
+
+        fireEvent.pointerDown(input);       // the next press starts outside it
+        fireEvent.pointerUp(rows()[2]);
+        expect(run).not.toHaveBeenCalled();
+    });
+
     it("scrolls the list for the keyboard cursor but never for the pointer", () => {
         const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
         const { rows } = setup();
         scrollIntoView.mockClear();   // the first row scrolls into view on open
 
-        fireEvent.mouseEnter(rows()[2]);
+        fireEvent.pointerEnter(rows()[2]);
         expect(scrollIntoView).not.toHaveBeenCalled();
 
         // On the input, which is where the trap puts focus — the palette's keydown
