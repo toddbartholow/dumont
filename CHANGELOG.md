@@ -11,6 +11,17 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Dropdown options and command palette rows did not respond to a click on
+  Windows.** Both lists scrolled the row under the pointer "into view" on hover,
+  which moved it out from under the press. A click only fires where pointerdown
+  and pointerup land on the same element, so the browser synthesised it on the
+  enclosing list instead and the choice was silently dropped. Hovering no longer
+  scrolls (only the keyboard cursor does, which is all that ever needed it), and
+  a choice commits on pointerup. Scrolling either list with the wheel no longer
+  snaps it back, either.
+
 ## [0.1.1] - 2026-07-13
 
 ## [0.1.0] - 2026-07-13

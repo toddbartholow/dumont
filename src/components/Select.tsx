@@ -58,6 +58,12 @@ export function Select<T extends string>({ label, value, options, onChange, prev
     // The value to restore if the user escapes out of a live preview.
     const valueOnOpenRef = useRef<T>(value);
     const typeaheadRef = useRef<{ buffer: string; at: number }>({ buffer: "", at: 0 });
+    // Whether the pending active-option change should scroll the list. See the
+    // effect below: only the keyboard cursor gets to move the list.
+    const scrollActiveRef = useRef(true);
+    // The list's scrollTop when the pointer went down on an option, so pointerup
+    // can tell a choice from a drag-scroll.
+    const pressScrollRef = useRef<number | null>(null);
 
     const baseId = useId();
     const labelId = `${baseId}-label`;
@@ -76,6 +82,7 @@ export function Select<T extends string>({ label, value, options, onChange, prev
 
     const open = useCallback((startIndex: number) => {
         valueOnOpenRef.current = value;
+        scrollActiveRef.current = true;   // the selected option must be in view
         setActiveIndex(startIndex);
         setIsOpen(true);
     }, [value]);
@@ -104,9 +111,12 @@ export function Select<T extends string>({ label, value, options, onChange, prev
         close();
     }, [previewOnActive, value, preview, close]);
 
-    /** Move the active option, previewing it when the control opted in. */
-    const moveActive = useCallback((i: number) => {
+    /** Move the active option, previewing it when the control opted in.
+     *  `scroll` keeps the option in view. Pointer-driven moves pass false: the
+     *  option is under the cursor, so it is visible by definition. */
+    const moveActive = useCallback((i: number, scroll = true) => {
         const next = Math.min(options.length - 1, Math.max(0, i));
+        scrollActiveRef.current = scroll;
         setActiveIndex(next);
         if (previewOnActive) {
             const option = options[next];
@@ -254,8 +264,17 @@ export function Select<T extends string>({ label, value, options, onChange, prev
     // Keep the active option visible while arrowing through a scrolled list.
     // Indexed, not queried by id: React's useId values contain colons, which
     // would need CSS.escape to be selector-safe.
+    //
+    // ONLY for the keyboard cursor (scrollActiveRef). Hover used to scroll too,
+    // which is incoherent — a hovered option is already under the pointer — and
+    // it moved the list out from under the press: the row the user pushed down on
+    // was no longer the row they released on, so the browser synthesised the
+    // click on the <ul> (their nearest common ancestor) and the option never
+    // committed. It also fought the wheel, snapping the list back to whatever
+    // option the scroll had just dragged under the cursor. The font list is the
+    // one that overflows 240px, so it was the one that stuck.
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen || !scrollActiveRef.current) return;
         const el = listRef.current?.children[activeIndex] as HTMLElement | undefined;
         el?.scrollIntoView({ block: "nearest" });
     }, [isOpen, activeIndex]);
@@ -316,11 +335,33 @@ export function Select<T extends string>({ label, value, options, onChange, prev
                                 role="option"
                                 aria-selected={isSelected}
                                 data-active={i === activeIndex}
-                                onClick={() => commit(i)}
+                                // Commit on pointerup, NOT on click. A click only
+                                // fires when pointerdown and pointerup land on the
+                                // same element, so anything that moves the row
+                                // between the two (a scroll, a reflow) silently
+                                // eats the selection. WKWebView was forgiving
+                                // enough to hide that; WebView2 was not, and
+                                // Windows users could not choose an option at all.
+                                onPointerDown={(e) => {
+                                    // Focus stays on the trigger (the whole control
+                                    // is driven by aria-activedescendant), and the
+                                    // press doesn't start a text selection. Not for
+                                    // touch: preventing it there kills panning.
+                                    if (e.pointerType !== "touch") e.preventDefault();
+                                    pressScrollRef.current = listRef.current?.scrollTop ?? 0;
+                                }}
+                                onPointerUp={() => {
+                                    // A list that scrolled under the press was being
+                                    // dragged, not chosen from: releasing over a row
+                                    // you only scrolled past is not a selection.
+                                    const scrolled = pressScrollRef.current !== (listRef.current?.scrollTop ?? 0);
+                                    pressScrollRef.current = null;
+                                    if (!scrolled) commit(i);
+                                }}
                                 // moveActive, not setActiveIndex: hovering has to
                                 // preview too, or the option announced as active
                                 // and the theme actually applied drift apart.
-                                onPointerEnter={() => moveActive(i)}
+                                onPointerEnter={() => moveActive(i, false)}
                                 // The active option is the keyboard CURSOR, and
                                 // these options never take DOM focus — so the
                                 // app's focus-visible ring can never fire for

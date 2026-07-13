@@ -91,8 +91,66 @@ describe("Select", () => {
             <Select label="Fruit" value="apple" options={OPTIONS} onChange={onChange} onPreview={onPreview} previewOnActive />,
         );
         fireEvent.click(screen.getByRole("combobox"));
-        fireEvent.click(screen.getAllByRole("option")[2]);
+        const cherry = screen.getAllByRole("option")[2];
+        fireEvent.pointerDown(cherry);
+        fireEvent.pointerUp(cherry);
         expect(onChange).toHaveBeenCalledWith("cherry");
+    });
+
+    // The Windows bug. Selection hung off the <li>'s click, and a click only
+    // fires when pointerdown and pointerup land on the same element. Let the row
+    // move between the two and WebView2 synthesised the click on the <ul> instead
+    // — no handler there, so the option silently did not take. Committing on
+    // pointerup means the row the user released on is the row they get.
+    it("commits the option released on, even if the press began on another", () => {
+        const onChange = vi.fn();
+        render(<Select label="Fruit" value="apple" options={OPTIONS} onChange={onChange} />);
+        fireEvent.click(screen.getByRole("combobox"));
+        const options = screen.getAllByRole("option");
+        fireEvent.pointerDown(options[1]);
+        fireEvent.pointerUp(options[2]);
+        expect(onChange).toHaveBeenCalledWith("cherry");
+    });
+
+    // The other half of the same bug: hover used to scrollIntoView, which is what
+    // moved the row out from under the press in the first place. An option the
+    // pointer is on is visible by definition — only the keyboard cursor may scroll.
+    it("scrolls the list for the keyboard cursor but never for the pointer", () => {
+        const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+        render(<Select label="Fruit" value="apple" options={OPTIONS} onChange={() => { }} />);
+        const trigger = screen.getByRole("combobox");
+        fireEvent.click(trigger);
+        scrollIntoView.mockClear();   // opening scrolls to the selected option
+
+        fireEvent.pointerEnter(screen.getAllByRole("option")[2]);
+        expect(scrollIntoView).not.toHaveBeenCalled();
+
+        fireEvent.keyDown(trigger, { key: "ArrowUp" });
+        expect(scrollIntoView).toHaveBeenCalled();
+        scrollIntoView.mockRestore();
+    });
+
+    // Touch: dragging the list to scroll it ends in a pointerup over whatever row
+    // happens to be under the finger. That is a scroll, not a choice.
+    it("does not commit when the list scrolled under the press", () => {
+        const onChange = vi.fn();
+        render(<Select label="Fruit" value="apple" options={OPTIONS} onChange={onChange} />);
+        fireEvent.click(screen.getByRole("combobox"));
+
+        // jsdom has no layout, so scrollTop is a constant 0. Fake the scroll.
+        let scrollTop = 0;
+        Object.defineProperty(screen.getByRole("listbox"), "scrollTop", {
+            get: () => scrollTop,
+            configurable: true,
+        });
+
+        const cherry = screen.getAllByRole("option")[2];
+        fireEvent.pointerDown(cherry, { pointerType: "touch" });
+        scrollTop = 40;   // the finger dragged the list
+        fireEvent.pointerUp(cherry);
+
+        expect(onChange).not.toHaveBeenCalled();
+        expect(screen.getByRole("listbox")).toBeInTheDocument();  // and stays open
     });
 });
 

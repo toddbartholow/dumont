@@ -101,6 +101,12 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
     const [activeIdx, setActiveIdx] = useState(0);
     const dialogRef = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLUListElement>(null);
+    // Whether the pending activeIdx change should scroll the list. Only the
+    // keyboard cursor may move it — see the scroll effect below.
+    const scrollActiveRef = useRef(true);
+    // The list's scrollTop when the pointer went down on a row, so pointerup can
+    // tell a choice from a drag-scroll.
+    const pressScrollRef = useRef<number | null>(null);
 
     // Reset state on open
     useEffect(() => {
@@ -176,28 +182,42 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
         setActiveIdx((prev) => (prev >= ranked.length ? 0 : prev));
     }, [ranked.length]);
 
-    // Auto-scroll active row into view
+    // Auto-scroll the active row into view — for the KEYBOARD cursor only.
+    //
+    // Hovering scrolled too, which is incoherent (a hovered row is under the
+    // pointer, so it is visible by definition) and it dropped the click: the row
+    // slid out from under the press, so pointerdown and pointerup landed on
+    // different rows and the browser synthesised the click on their common
+    // ancestor, where nothing is listening. WebView2 does this; WKWebView is
+    // forgiving enough to have hidden it on macOS. The settings Selects had the
+    // same defect.
     useEffect(() => {
+        if (!scrollActiveRef.current) return;
         const list = listRef.current;
         if (!list) return;
         const active = list.querySelector<HTMLElement>(`[data-idx="${activeIdx}"]`);
         active?.scrollIntoView({ block: "nearest" });
     }, [activeIdx]);
 
+    /** Close, then run: a command that opens a dialog must not be closed over. */
+    const run = (cmd: PaletteCommand) => {
+        onClose();
+        cmd.run();
+    };
+
     const onKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === "ArrowDown") {
             e.preventDefault();
+            scrollActiveRef.current = true;
             setActiveIdx((i) => (ranked.length === 0 ? 0 : (i + 1) % ranked.length));
         } else if (e.key === "ArrowUp") {
             e.preventDefault();
+            scrollActiveRef.current = true;
             setActiveIdx((i) => (ranked.length === 0 ? 0 : (i - 1 + ranked.length) % ranked.length));
         } else if (e.key === "Enter") {
             e.preventDefault();
             const cmd = ranked[activeIdx];
-            if (cmd) {
-                onClose();
-                cmd.run();
-            }
+            if (cmd) run(cmd);
         }
     };
 
@@ -219,7 +239,10 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
                     <input
                         type="text"
                         value={query}
-                        onChange={(e) => setQuery(e.target.value)}
+                        // Re-ranking resets the cursor to the first row, which has
+                        // to be scrolled back to even if the last thing that moved
+                        // the cursor was a hover (which may not scroll).
+                        onChange={(e) => { scrollActiveRef.current = true; setQuery(e.target.value); }}
                         placeholder="Type a command, file, or heading…"
                         aria-label="Search commands"
                         className="flex-1 bg-transparent text-[var(--text-primary)] outline-none text-sm placeholder:text-[var(--text-muted)]"
@@ -246,8 +269,31 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
                                                 role="option"
                                                 aria-selected={active}
                                                 data-idx={idx}
-                                                onMouseEnter={() => setActiveIdx(idx)}
-                                                onClick={() => { onClose(); cmd.run(); }}
+                                                onMouseEnter={() => { scrollActiveRef.current = false; setActiveIdx(idx); }}
+                                                // Pointer input commits on pointerup, NOT on the
+                                                // synthesised click: a click only fires when
+                                                // pointerdown and pointerup land on the same
+                                                // element, so any row movement between the two
+                                                // silently eats the command.
+                                                onPointerDown={(e) => {
+                                                    // Focus stays in the search box. Not for touch:
+                                                    // preventing it there kills panning.
+                                                    if (e.pointerType !== "touch") e.preventDefault();
+                                                    pressScrollRef.current = listRef.current?.scrollTop ?? 0;
+                                                }}
+                                                onPointerUp={() => {
+                                                    // A list that scrolled under the press was being
+                                                    // dragged, not chosen from.
+                                                    const scrolled = pressScrollRef.current !== (listRef.current?.scrollTop ?? 0);
+                                                    pressScrollRef.current = null;
+                                                    if (!scrolled) run(cmd);
+                                                }}
+                                                // Unlike the Selects' <li>, these rows are real
+                                                // buttons inside a focus trap, so Tab reaches them
+                                                // and Space must still activate. detail === 0 is a
+                                                // keyboard-synthesised click; a pointer one carries
+                                                // a count, and pointerup has already handled it.
+                                                onClick={(e) => { if (e.detail === 0) run(cmd); }}
                                                 className={`w-full flex items-center gap-3 px-4 py-2 text-left transition-colors ${active ? "bg-[var(--bg-hover)]" : ""}`}
                                             >
                                                 <span className={`material-symbols-outlined text-[18px] shrink-0 ${active ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"}`}>
