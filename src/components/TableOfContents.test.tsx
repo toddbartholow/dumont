@@ -7,6 +7,21 @@ afterEach(cleanup);
 const DOC = ["# One", "text", "## Two", "text", "## Three", "text", "# Four"].join("\n");
 
 describe("TableOfContents", () => {
+    // Closed, the panel is only translated off screen, so it stayed in the
+    // accessibility tree and in the tab order: a screen reader user browsing the
+    // document found landmarks that are nowhere on screen, heard the outline read
+    // out, and could Tab to a Close button they could not see.
+    it("is not reachable at all when it is closed", () => {
+        const { rerender } = render(
+            <TableOfContents isOpen={false} content={DOC} onClose={() => { }} />,
+        );
+        expect(screen.queryByRole("button", { name: /close outline/i })).not.toBeInTheDocument();
+        expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+
+        rerender(<TableOfContents isOpen content={DOC} onClose={() => { }} />);
+        expect(screen.getByRole("button", { name: /close outline/i })).toBeInTheDocument();
+    });
+
     it("keeps the active heading in view as the document scrolls", () => {
         const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
         const { rerender } = render(

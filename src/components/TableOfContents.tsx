@@ -140,9 +140,18 @@ export function TableOfContents({
     return (
         <aside
             ref={panelRef}
-            role="navigation"
+            // Not role="navigation": the <nav> inside is already one, and two
+            // nested navigation landmarks for one panel show up as two entries in
+            // NVDA's landmark list. An <aside> is a complementary landmark, which
+            // is what this actually is.
             aria-label="Table of contents"
             tabIndex={-1}
+            // Closed, this panel is only translated off screen, so it stayed in the
+            // accessibility tree AND the tab order: a screen reader user found
+            // landmarks that are nowhere on screen, heard "Outline, no headings
+            // yet", and could Tab to a Close button they could not see.
+            aria-hidden={!isOpen}
+            inert={!isOpen}
             className={`fixed left-0 top-12 bottom-7 w-72 bg-[var(--bg-secondary)] border-r border-[var(--border)] z-50 shadow-2xl flex flex-col overflow-hidden transition-transform duration-200 ease-out ${isOpen ? "translate-x-0" : "-translate-x-full"
                 }`}
         >

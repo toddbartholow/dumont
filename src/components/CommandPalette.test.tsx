@@ -109,19 +109,28 @@ describe("CommandPalette", () => {
     });
 
     // A listbox may own only options and groups. The rows sat under <li> wrappers,
-    // so they were not the listbox's children at all and "3 of 12" came out wrong.
+    // so they were not the listbox's children at all, and every row computed its
+    // position among a wrapper holding exactly one option: "1 of 1", every time.
     it("owns its options directly, through the section groups", () => {
         setup();
         const listbox = screen.getByRole("listbox");
         expect(screen.queryAllByRole("listitem")).toHaveLength(0);
 
-        // File and View: the two sections in COMMANDS, each naming its group.
         const groups = within(listbox).getAllByRole("group");
-        expect(groups.map((g) => g.getAttribute("aria-label") ?? g.textContent)).toBeTruthy();
         expect(groups).toHaveLength(2);
         expect(groups[0]).toHaveAccessibleName("File");
         expect(groups[1]).toHaveAccessibleName("View");
         expect(within(groups[0]).getAllByRole("option")).toHaveLength(2);
+    });
+
+    // Set position is otherwise computed among same-role siblings under the same
+    // accessibility parent, and that parent is the section group. So a row would
+    // announce "1 of 2" while the footer said 3 results. The cursor is a flat index
+    // over the ranked list, and the count has to agree with it.
+    it("counts its options across the whole list, not per section", () => {
+        const { rows } = setup();
+        expect(rows().map((r) => r.getAttribute("aria-posinset"))).toEqual(["1", "2", "3"]);
+        expect(rows().map((r) => r.getAttribute("aria-setsize"))).toEqual(["3", "3", "3"]);
     });
 
     it("announces an empty result set instead of going silent", () => {
@@ -129,13 +138,27 @@ describe("CommandPalette", () => {
         fireEvent.change(screen.getByLabelText("Search commands"), { target: { value: "zzzz" } });
         expect(screen.getByRole("status")).toHaveTextContent("No results");
         expect(screen.getByLabelText("Search commands")).toHaveAttribute("aria-expanded", "false");
+        // And the empty state is NOT inside the listbox, which may own only options
+        // and groups.
+        expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     });
 
-    // These rows are real buttons inside a focus trap, unlike the Selects' <li>,
-    // so Tab reaches them and Space has to keep working. A keyboard-synthesised
-    // click carries detail === 0; the pointer's click is ignored because pointerup
-    // already ran the command, and letting both through would run it twice.
-    it("activates from the keyboard without double-running the pointer's command", () => {
+    // The rows are reachable by pointer and by AT, never by Tab. DOM focus has to
+    // stay in the search input, because that is what carries aria-activedescendant.
+    // Let Tab land on a row and the models come apart: the reader tracks the button
+    // (which has no activedescendant), so the next ArrowDown moves the cursor and
+    // the highlight while announcing nothing, and Enter runs a row the user was
+    // never told about.
+    it("keeps the rows out of the tab order", () => {
+        const { rows } = setup();
+        expect(rows().map((r) => r.tabIndex)).toEqual([-1, -1, -1]);
+    });
+
+    // Assistive technology emits no pointer events: it activates through the
+    // platform a11y API, which dispatches a simulated click, and that does not need
+    // the row to be focusable. A simulated click carries detail 0; the pointer's
+    // carries a count and is ignored, because pointerup already ran the command.
+    it("activates from a simulated click without double-running the pointer's command", () => {
         const run = vi.fn();
         const { rows } = setup([...COMMANDS.slice(0, 2), { id: "x", label: "Export", section: "File", run }]);
 

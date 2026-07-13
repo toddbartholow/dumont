@@ -111,7 +111,6 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
     const baseId = useId();
     const listboxId = `${baseId}-listbox`;
     const optionId = (i: number) => `${baseId}-opt-${i}`;
-    const sectionId = (section: string) => `${baseId}-sec-${section.replace(/\W+/g, "-")}`;
 
     // Reset state on open
     useEffect(() => {
@@ -222,6 +221,12 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
         active?.scrollIntoView({ block: "nearest" });
     }, [activeIdx]);
 
+    // The clamp above runs in an effect, so for one render after the results
+    // shrink, activeIdx can still point past the end: aria-activedescendant would
+    // name an option that no longer exists, and Enter would run nothing. Clamping
+    // here as well closes that window.
+    const cursor = ranked.length === 0 ? 0 : Math.min(activeIdx, ranked.length - 1);
+
     /** Close, then run: a command that opens a dialog must not be closed over. */
     const run = (cmd: PaletteCommand) => {
         onClose();
@@ -239,7 +244,7 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
             setActiveIdx((i) => (ranked.length === 0 ? 0 : (i - 1 + ranked.length) % ranked.length));
         } else if (e.key === "Enter") {
             e.preventDefault();
-            const cmd = ranked[activeIdx];
+            const cmd = ranked[cursor];
             if (cmd) run(cmd);
         }
     };
@@ -270,7 +275,7 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
                         role="combobox"
                         aria-expanded={ranked.length > 0}
                         aria-controls={listboxId}
-                        aria-activedescendant={ranked.length > 0 ? optionId(activeIdx) : undefined}
+                        aria-activedescendant={ranked.length > 0 ? optionId(cursor) : undefined}
                         aria-autocomplete="list"
                         value={query}
                         // Re-ranking resets the cursor to the first row, which has
@@ -284,17 +289,31 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
                     <kbd className="px-1.5 py-0.5 text-[11px] font-mono rounded border border-[var(--border)] bg-[var(--bg-input)] text-[var(--text-muted)]">Esc</kbd>
                 </div>
 
-                {/* A listbox may own only options and groups. These <li> wrappers
-                    are markup scaffolding, so they are marked presentational and
-                    drop out of the accessibility tree: without that, the listbox
-                    owned a pile of listitems, the rows were not its children at
-                    all, and "3 of 12" came out wrong or not at all. */}
+                {/* Outside the listbox, deliberately. A listbox may own only options
+                    and groups, and the empty state is neither. role=status announces
+                    it when it appears, which is otherwise silent: the results simply
+                    vanish out from under the query. */}
+                {ranked.length === 0 && (
+                    <div role="status" className="px-4 py-6 text-center text-sm text-[var(--text-secondary)]">
+                        No results
+                    </div>
+                )}
+
+                {/* A listbox may own only options and groups. These <li> wrappers are
+                    markup scaffolding, so they are marked presentational and drop out
+                    of the accessibility tree: without that the listbox owned a pile of
+                    listitems, and the rows were not its children at all. The section
+                    header is aria-hidden and its text is given to the group as a name
+                    instead, because once the wrapper is gone the header would be a
+                    bare div sitting directly inside the listbox, which is both illegal
+                    there and read out as loose text on top of the group's own name. */}
                 <ul
                     ref={listRef}
                     id={listboxId}
                     className="max-h-[420px] overflow-y-auto py-1"
                     role="listbox"
                     aria-label="Results"
+                    hidden={ranked.length === 0}
                     // Stamped here, on the LIST, not on each row: a press that lands
                     // on a section header (or on a row it then drags off) must still
                     // be a press this list knows about, or some earlier gesture's
@@ -304,31 +323,42 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
                         pressScrollRef.current = e.button === 0 ? (listRef.current?.scrollTop ?? 0) : null;
                     }}
                 >
-                    {ranked.length === 0 ? (
-                        <li role="presentation" className="px-4 py-6 text-center text-sm text-[var(--text-secondary)]">
-                            {/* Announced when it appears: the results vanishing out
-                                from under a query is silent otherwise. */}
-                            <span role="status">No results</span>
-                        </li>
-                    ) : grouped.map((g) => (
+                    {grouped.map((g) => (
                         <li role="presentation" key={g.section}>
-                            <div id={sectionId(g.section)} className="px-4 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                            <div aria-hidden="true" className="px-4 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                                 {g.section}
                             </div>
-                            {/* The section heading names the group, so a screen
-                                reader says which section a row belongs to instead of
-                                reading the heading as loose text between options. */}
-                            <ul role="group" aria-labelledby={sectionId(g.section)}>
+                            <ul role="group" aria-label={g.section}>
                                 {g.items.map((cmd) => {
                                     runningIdx++;
                                     const idx = runningIdx;
-                                    const active = idx === activeIdx;
+                                    const active = idx === cursor;
                                     return (
                                         <li role="presentation" key={cmd.id}>
                                             <button
                                                 role="option"
                                                 id={optionId(idx)}
                                                 aria-selected={active}
+                                                // The cursor is a flat index over the ranked list and
+                                                // the footer counts the same way, but the options'
+                                                // accessibility parent is their section group, so set
+                                                // position would otherwise be computed per section:
+                                                // "1 of 2" announced against a footer saying 12.
+                                                aria-posinset={idx + 1}
+                                                aria-setsize={ranked.length}
+                                                // Reachable by pointer and by AT, never by Tab. DOM
+                                                // focus has to stay in the search box: it is what
+                                                // carries aria-activedescendant, and that is the only
+                                                // thing telling a screen reader which row the cursor
+                                                // is on. Let Tab land on a row and the two models
+                                                // come apart. The row takes focus, so the reader
+                                                // tracks the BUTTON, which has no activedescendant;
+                                                // the next ArrowDown then moves the cursor and the
+                                                // highlight while announcing nothing at all, and
+                                                // Enter runs a row the user was never told about.
+                                                // (focusTrap excludes tabindex="-1", or Tab would
+                                                // walk out of the dialog looking for the next stop.)
+                                                tabIndex={-1}
                                                 data-idx={idx}
                                                 // pointerEnter, not mouseEnter. Cancelling
                                                 // pointerdown suppresses the compatibility mouse
@@ -337,9 +367,6 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
                                                 // row 2 stayed highlighted while row 6 was the one
                                                 // that ran. Pointer events are not suppressed.
                                                 onPointerEnter={() => { scrollActiveRef.current = false; setActiveIdx(idx); }}
-                                                // Tab moves the cursor with it, so Enter, the
-                                                // highlight and aria-selected agree on one row.
-                                                onFocus={() => setActiveIdx(idx)}
                                                 // Pointer input commits on pointerup, NOT on the
                                                 // synthesised click: a click only fires when
                                                 // pointerdown and pointerup land on the same
@@ -364,11 +391,13 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
                                                     pressScrollRef.current = null;
                                                     if (press !== null && press === (listRef.current?.scrollTop ?? 0)) run(cmd);
                                                 }}
-                                                // Unlike the Selects' <li>, these rows are real
-                                                // buttons inside a focus trap, so Tab reaches them
-                                                // and Space must still activate. detail === 0 is a
-                                                // keyboard-synthesised click; a pointer one carries
-                                                // a count, and pointerup has already handled it.
+                                                // Assistive technology emits no pointer events: it
+                                                // activates through the platform a11y API, which
+                                                // dispatches a SIMULATED click, and that does not
+                                                // need the row to be focusable. detail is 0 for a
+                                                // synthesised click and counts up for a real one, so
+                                                // this admits exactly what pointerup cannot see and
+                                                // never runs the command twice.
                                                 onClick={(e) => { if (e.detail === 0) run(cmd); }}
                                                 className={`w-full flex items-center gap-3 px-4 py-2 text-left transition-colors ${active ? "bg-[var(--bg-hover)]" : ""}`}
                                             >

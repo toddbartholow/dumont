@@ -3,12 +3,19 @@
  * instead of escaping. Used by sidebar panels and dialogs.
  */
 
+// tabindex="-1" has to be excluded on EVERY branch, not just the bare [tabindex]
+// one. A <button tabindex="-1"> is focusable by script but not by Tab, and it
+// still matched `button:not([disabled])` — so the trap took an unreachable
+// element for its `last`, never saw Tab arrive there, declined to wrap, and let
+// focus walk straight out of the dialog. The command palette's option rows are
+// exactly that: buttons the pointer and AT can reach and Tab must not.
+const NOT_TABBABLE = ':not([tabindex="-1"])';
 const FOCUSABLE = [
-    "button:not([disabled])",
-    "[href]",
-    "input:not([disabled])",
-    "select:not([disabled])",
-    "textarea:not([disabled])",
+    `button:not([disabled])${NOT_TABBABLE}`,
+    `[href]${NOT_TABBABLE}`,
+    `input:not([disabled])${NOT_TABBABLE}`,
+    `select:not([disabled])${NOT_TABBABLE}`,
+    `textarea:not([disabled])${NOT_TABBABLE}`,
     '[tabindex]:not([tabindex="-1"])',
 ].join(",");
 
