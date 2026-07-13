@@ -7,6 +7,12 @@ on:
   pull_request:
     branches:
       - main
+  # Also runnable by hand (Actions tab -> CI -> Run workflow). Pushes to main
+  # went unrun on this repo for its first day: GitHub logged every PushEvent and
+  # created no workflow run, while workflow_dispatch worked on the first try. A
+  # manual trigger is the way to prove the matrix still compiles when the push
+  # trigger cannot be relied on.
+  workflow_dispatch:
 
 jobs:
   check:
