@@ -184,8 +184,28 @@ export function WelcomeScreen({ onRecentsChanged, onOpenFile, onNewFile, onOpenS
                     )}
                 </div>
 
-                <p className="text-xs text-[var(--text-muted)]">
-                    drag a <code className="bg-[var(--bg-secondary)] px-1.5 py-0.5 rounded text-[var(--text-secondary)] border border-[var(--border)]">.md</code> file · press <kbd className="px-1 py-0.5 font-mono rounded border border-[var(--border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]">Ctrl+P</kbd> for commands · <kbd className="px-1 py-0.5 font-mono rounded border border-[var(--border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]">?</kbd> for shortcuts
+                {/* Sized to its content (`w-max`) so it can outgrow the `max-w-md`
+                    column: under a proportional font the hints fit in 448px, but
+                    under a monospace body font they need ~478px, and as prose they
+                    broke mid-phrase, stranding "for shortcuts" on its own line
+                    away from the key it names. Capped against the viewport rather
+                    than the column (100% would just resolve back to 448px) so a
+                    genuinely narrow window still wraps instead of scrolling
+                    sideways; the 4rem covers `main`'s px-6 plus a scrollbar. When
+                    it does wrap, each hint is one `whitespace-nowrap` unit, so the
+                    break can only land on a `·` separator. */}
+                <p className="text-xs text-[var(--text-muted)] flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 w-max max-w-[calc(100vw-4rem)]">
+                    <span className="whitespace-nowrap">
+                        drag a <code className="bg-[var(--bg-secondary)] px-1.5 py-0.5 rounded text-[var(--text-secondary)] border border-[var(--border)]">.md</code> file
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="whitespace-nowrap">
+                        press <kbd className="px-1 py-0.5 font-mono rounded border border-[var(--border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]">Ctrl+P</kbd> for commands
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="whitespace-nowrap">
+                        <kbd className="px-1 py-0.5 font-mono rounded border border-[var(--border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]">?</kbd> for shortcuts
+                    </span>
                 </p>
 
                 {recents.length > 0 && onOpenRecent && (
