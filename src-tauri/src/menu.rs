@@ -22,8 +22,17 @@
 
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager};
+
+// Gated with the menu itself. There IS no menu off macOS (see install() below), so
+// nothing but build_menu ever names these, and ungated they are unused imports on
+// Windows and Linux: warnings, which CI promotes to errors with -D warnings. The
+// three imports above stay ungated because install(), on_menu_event() and
+// set_recent_files() are compiled everywhere and use them.
+#[cfg(target_os = "macos")]
 use tauri::menu::{AboutMetadata, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
-use tauri::{AppHandle, Emitter, Manager, Wry};
+#[cfg(target_os = "macos")]
+use tauri::Wry;
 
 /// One entry in Open Recent. Mirrors the frontend's RecentFile.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -43,10 +52,12 @@ pub struct MenuState {
 
 /// How many recent files the menu shows. The palette shows all 25; a menu that
 /// long is a scrolling list, not a menu.
+#[cfg(target_os = "macos")]
 const MENU_RECENTS: usize = 10;
 
 /// The id a recent-file item carries. The path is appended, so the frontend knows
 /// which file to open without a second round trip.
+#[cfg(target_os = "macos")]
 const RECENT_PREFIX: &str = "file.recent:";
 
 #[cfg(target_os = "macos")]
