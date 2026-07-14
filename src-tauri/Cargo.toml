@@ -1,6 +1,6 @@
 [package]
 name = "dumont"
-version = "0.1.2"
+version = "0.3.0"
 description = "A markdown viewer and editor."
 authors = ["Todd Bartholow"]
 edition = "2021"
