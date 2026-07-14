@@ -36,10 +36,10 @@ export interface HistoryConfig {
  * reach it. So App pushes the settings here whenever they change and the save path
  * reads them, the same registry pattern `schema.ts` uses for the known theme ids.
  *
- * It starts DISABLED even though `files.history` defaults to true: "nobody has
- * told us the settings yet" and "the user wants history" are different states, and
- * only one of them should write to the user's disk. App configures it on mount,
- * long before any save can happen.
+ * It starts DISABLED, and would have to even if `files.history` defaulted to true:
+ * "nobody has told us the settings yet" and "the user wants history" are different
+ * states, and only one of them may write to the user's disk. App configures it on
+ * mount, long before any save can happen.
  */
 let config: HistoryConfig = { enabled: false, limit: 50, intervalSecs: 60 };
 

@@ -7,6 +7,48 @@ const def = (key: string): SettingDef => {
     return d;
 };
 
+describe("defaults", () => {
+    /**
+     * Version history is the only feature that would write to the user's disk on its
+     * own, keeping a second copy of every document they save in a directory they have
+     * never heard of. That is theirs to opt into. The History panel has a first-class
+     * OFF state that says so and enables it in a click, which is what makes the
+     * default defensible; if this ever flips back to true, that reasoning has to flip
+     * with it.
+     */
+    it("keeps version history off until the user asks for it", () => {
+        expect(def("files.history").default).toBe(false);
+    });
+
+    /**
+     * The AI assistant is off too. Dumont is a prose editor first, and the writer who
+     * opens a Markdown file has not asked for an assistant. The flag gates the
+     * titlebar button, the panel, the palette entries and Alt+J, so off means there is
+     * no AI surface in the app at all rather than a dormant one.
+     */
+    it("keeps the AI assistant off until the user asks for it", () => {
+        expect(def("ai.enabled").default).toBe(false);
+        // And it opens onto nothing even once enabled, until it is configured.
+        expect(def("ai.endpoint").default).toBe("");
+        expect(def("ai.model").default).toBe("");
+    });
+
+    /**
+     * Word wrap is the ONLY boolean on out of the box, and it is the one that changes
+     * nothing outside the viewport: no disk, no network, no new UI. This is the
+     * tripwire for the next setting somebody adds with `default: true` without meaning
+     * it. If a new one belongs here, add it deliberately and say why.
+     */
+    it("turns on nothing else at all", () => {
+        const on = [...SETTING_BY_KEY.values()]
+            .filter((d) => d.type === "boolean" && d.default === true)
+            .map((d) => d.key)
+            .sort();
+
+        expect(on).toEqual(["editor.wordWrap"]);
+    });
+});
+
 describe("coerce", () => {
     it("clamps a number to its bounds rather than rejecting it", () => {
         expect(coerce(def("files.historyLimit"), 9999)).toBe(500);

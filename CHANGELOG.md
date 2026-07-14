@@ -35,11 +35,13 @@ divider is the upstream project's changelog, retained for provenance.
 
 - **Local version history: every save takes a snapshot, and any snapshot can be
   brought back.** `Ctrl+Shift+H`, the clock icon in the status bar, View > Version
-  History, or the command palette. On by default (`files.history`), because a
-  safety net you have to know about and go and switch on is not one: the moment it
-  becomes useful is the moment it is too late to have enabled it. Snapshots live in
-  the app's data directory, not next to the document, so nothing appears in the
-  user's folders and nothing lands in their git repo.
+  History, or the command palette. OFF until you turn it on (`files.history`): it
+  would otherwise be the only default that writes to your disk unasked, keeping a
+  second copy of every document you save in a directory you have never heard of, and
+  that is a decision to hand to you rather than make for you. The panel says so
+  plainly instead of showing an empty list, and turns it on in a click. Snapshots
+  live in the app's data directory, not next to the document, so nothing appears in
+  your folders and nothing lands in your git repo.
 
   Restoring is a PROPOSAL, not an act. Picking a snapshot loads it into the same
   diff view the AI review uses: the old text arrives as a proposed change against
@@ -104,6 +106,13 @@ divider is the upstream project's changelog, retained for provenance.
   floor is enforced by a test rather than by good intentions.
 
 ### Changed
+
+- **The AI assistant is off by default** (`ai.enabled`). Dumont is a prose editor
+  first, and the writer opening a Markdown file has not asked for an assistant. The
+  setting gates the titlebar button, the panel, the command palette entries and
+  Alt+J, so off means the app has no AI surface in it at all rather than a dormant
+  one. Turn it on in Settings > AI, which is where its endpoint and model have to be
+  configured in any case. Word wrap is now the only thing switched on out of the box.
 
 - **The theme picker scrolls, and its swatches show each theme's accent.** With
   ten themes plus however many the user has written, the grid pushed Font and

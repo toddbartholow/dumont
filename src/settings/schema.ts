@@ -172,12 +172,18 @@ export const SETTINGS: readonly SettingDef[] = [
     {
         key: "files.history",
         group: "files",
-        // ON by default, unlike every other files.* toggle. This is a data-loss
-        // safety net, and a safety net the user has to know about and go and switch
-        // on is not one: the moment it is useful is the moment it is too late to
-        // have enabled it.
+        // OFF by default. It is the only setting that would write to the user's disk
+        // on its own, silently, without them having asked for anything: a second copy
+        // of every document they save, in a directory they have never heard of. That
+        // is a decision to hand to the user rather than to make on their behalf, and
+        // it stays consistent with every other files.* toggle being off.
+        //
+        // The cost is real and worth being honest about: the moment history is useful
+        // is the moment it is too late to switch on. The History panel therefore has a
+        // first-class OFF state that explains what the feature is and turns it on in a
+        // click, rather than looking like an empty list.
         type: "boolean",
-        default: true,
+        default: false,
         description: "Keep a local history of each file, snapshotting it as you save.",
     },
     {
@@ -214,8 +220,14 @@ export const SETTINGS: readonly SettingDef[] = [
     {
         key: "ai.enabled",
         group: "ai",
+        // OFF by default. Dumont is a prose editor first, and an AI assistant is not
+        // the thing a writer opening a Markdown file has asked for. It gates the
+        // titlebar button, the panel, the palette entries and Alt+J, so off means the
+        // app simply has no AI surface in it rather than a dormant one, and the writer
+        // who wants it turns it on in Settings > AI, where the endpoint and model it
+        // needs are configured anyway.
         type: "boolean",
-        default: true,
+        default: false,
         description: "Show the AI assistant.",
     },
     {
