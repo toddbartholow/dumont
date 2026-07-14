@@ -126,6 +126,19 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **Two saves of the same document at once could corrupt it.** `save_file` built its
+  temporary file's name from the document's path and the process id alone, so two
+  saves of one document computed the same temp path. Creating a file truncates it, so
+  the second writer truncated the first mid-write, the two interleaved at their own
+  offsets, and whichever finished first renamed a splice of both over the document.
+  The other then reported "Failed to save file" for a save that had just helped
+  destroy it. A test that runs forty concurrent pairs corrupted the file on the first
+  round; the temp name now carries a per-call counter, and that test pins it.
+
+  This was not exotic. Autosave arms its timer on your last keystroke and Ctrl+S does
+  not change the text, so the timer is never cleared and both saves end up in flight.
+  Two quick presses of Ctrl+S did it just as well.
+
 - **The left sidebar panels covered the editor instead of sitting beside it.** Each
   one is a `fixed left-0` aside 288px wide, and the editor still began at the window
   edge underneath it, so the leftmost 288px of the text was hidden. It never showed,

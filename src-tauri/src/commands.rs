@@ -1,7 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::ipc::Response;
 use thiserror::Error;
+
+/// Makes every `save_file` temp path unique, even for the same document in the same
+/// process. See `save_file`; without it, two saves of one document race each other
+/// through a single temp file and publish a splice of both over the user's document.
+static SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Hard ceiling on text-file content. 50 MB easily covers any sane markdown
 /// document while keeping a single careless `read_file` from holding hundreds
@@ -201,7 +207,24 @@ pub async fn save_file(path: String, content: String) -> Result<u64, CommandErro
 
     // Same directory as the target so the rename never crosses a filesystem
     // boundary (cross-device renames aren't atomic and can fail outright).
-    let tmp = format!("{}.{}.dumont-tmp", path, std::process::id());
+    //
+    // The trailing counter is what makes this temp path unique PER CALL, and it is
+    // load-bearing. `save_file` is async, so Tauri dispatches two of them
+    // concurrently, and two saves of the SAME document are not exotic: autosave arms
+    // its timer on the last keystroke and Ctrl+S does not change `content`, so the
+    // timer is never cleared and both saves end up in flight. Two quick Ctrl+S presses
+    // do it too. Keyed on the path and the pid alone, both writers would open the same
+    // temp file; `File::create` truncates, so one would truncate the other mid-write,
+    // they would interleave at their own offsets, and the first to rename would publish
+    // a SPLICE OF BOTH over the user's document while the other reported a save error
+    // for a file it had just helped destroy. Pinned by
+    // `two_concurrent_saves_of_one_document_do_not_corrupt_it`.
+    let tmp = format!(
+        "{}.{}.{}.dumont-tmp",
+        path,
+        std::process::id(),
+        SAVE_SEQ.fetch_add(1, Ordering::Relaxed)
+    );
 
     // Write, then fsync BEFORE the rename. Without the sync, a crash right after
     // the rename can leave the (renamed) file present but empty/partial on disk,
@@ -1147,6 +1170,81 @@ mod tests {
     }
 
     // === Backlinks ===
+
+    /// Two saves of the SAME document, in flight at once, must not corrupt it.
+    ///
+    /// This is not a contrived race. Autosave arms a 1500 ms timer on the last
+    /// keystroke, and pressing Ctrl+S does not change `content`, so the timer is not
+    /// cleared: the manual save and the autosave both end up in flight, against one
+    /// path. Two rapid Ctrl+S presses do it just as well. `save_file` is `async`, so
+    /// Tauri really does dispatch them concurrently.
+    ///
+    /// The temp file's name must therefore be unique PER CALL. Derive it from the
+    /// path and the pid alone and both writers open the same temp file; `File::create`
+    /// truncates, so the second truncates the first mid-write, they interleave at
+    /// their own offsets, and whichever renames first publishes the splice over the
+    /// user's document. The other then fails its rename with ENOENT and raises a
+    /// "Failed to save file" toast for a save that in fact destroyed the file.
+    #[test]
+    fn two_concurrent_saves_of_one_document_do_not_corrupt_it() {
+        let dir = TempDir::new();
+        let path = dir.path().join("note.md");
+        let path_str = path.to_string_lossy().to_string();
+
+        // Two plausible versions of the same document, of different lengths so a
+        // splice of the two cannot accidentally equal either one.
+        let a = "# Note\n\n".to_string() + &"alpha ".repeat(4000);
+        let b = "# Note\n\n".to_string() + &"beta ".repeat(3000);
+
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .unwrap();
+
+        for round in 0..40 {
+            std::fs::write(&path, "# Note\n").expect("seed");
+
+            let (p1, p2) = (path_str.clone(), path_str.clone());
+            let (c1, c2) = (a.clone(), b.clone());
+            let (r1, r2) = rt.block_on(async move {
+                tokio::join!(
+                    tokio::spawn(async move { save_file(p1, c1).await }),
+                    tokio::spawn(async move { save_file(p2, c2).await }),
+                )
+            });
+            let (r1, r2) = (r1.unwrap(), r2.unwrap());
+
+            let on_disk = std::fs::read_to_string(&path).expect("read back");
+            assert!(
+                on_disk == a || on_disk == b,
+                "round {round}: the document is a splice of both saves and matches neither. \
+                 {} bytes on disk, versions are {} and {}.",
+                on_disk.len(),
+                a.len(),
+                b.len()
+            );
+
+            // A save that reported Ok must have actually been a whole document, and a
+            // save that reported Err must not have been the one that landed. Neither
+            // writer may report success over bytes it did not write.
+            if r1.is_ok() && r2.is_err() {
+                assert_eq!(on_disk, a, "round {round}: save A said Ok, but B's bytes are on disk");
+            }
+            if r2.is_ok() && r1.is_err() {
+                assert_eq!(on_disk, b, "round {round}: save B said Ok, but A's bytes are on disk");
+            }
+
+            // And no temp file may be left behind.
+            let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .filter(|n| n.contains("dumont-tmp"))
+                .collect();
+            assert!(leftovers.is_empty(), "round {round}: temp files left behind: {leftovers:?}");
+        }
+    }
 
     /// A scratch directory that deletes itself, so a failing assert cannot leave
     /// litter behind for the next run to trip over. (Same shape as themes.rs's;
