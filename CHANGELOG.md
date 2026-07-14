@@ -127,6 +127,16 @@ divider is the upstream project's changelog, retained for provenance.
   under the History panel. The editor area now reserves room on the left exactly as
   it already did on the right for the AI panel.
 
+- **The split divider fought the cursor whenever a side panel was open.** It measured
+  the pointer against the container's border box, which includes padding, while the
+  panes size themselves with a percentage `flex-basis`, which resolves against the
+  content box. The two are the same rectangle only while there is no padding. With
+  the AI panel open the ratio was merely scaled wrong; with a left panel open the
+  origin shifts too, so grabbing the divider where it was drawn made it leap about
+  100px out from under the pointer on the first pixel of movement, and the arrow keys
+  inverted: with a left panel open, ArrowRight made the editor narrower, and both
+  arrows walked it down to the 20% floor. It measures the content box now.
+
 - **Mermaid diagrams rendered light on a dark theme.** The mapping from an app
   theme to a mermaid one was a switch over theme ids whose default arm was the
   light diagram, so every dark theme added after it was written fell through to a

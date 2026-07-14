@@ -143,6 +143,32 @@ export function formatSnapshotTime(timestamp: number, now: number = Date.now()):
         : `${date} ${then.getFullYear()} ${clock(then)}`;
 }
 
+/**
+ * A snapshot's age as an ALWAYS-ABSOLUTE clock time, for the review banner.
+ *
+ * The list can afford to be relative because it re-renders on a one-minute tick.
+ * The banner cannot: it is set once, when the snapshot is opened as a proposed
+ * change, and then sits there for as long as the user takes to work through the
+ * diff. A relative label would freeze at the moment of the click and slowly rot,
+ * until the banner says "2 minutes ago" while the row it came from, ticking away
+ * two inches to its left, says "17 minutes ago". A clock time is also the more
+ * useful thing to state there: the banner's job is to name WHICH version is on
+ * offer, not to keep announcing how old it is.
+ */
+export function formatSnapshotClock(timestamp: number, now: number = Date.now()): string {
+    const then = new Date(timestamp);
+    const days = daysApart(then, new Date(now));
+
+    if (days === 0) return `today at ${clock(then)}`;
+    if (days === 1) return `yesterday at ${clock(then)}`;
+
+    const sameYear = then.getFullYear() === new Date(now).getFullYear();
+    const date = `${then.getDate()} ${MONTHS[then.getMonth()]}`;
+    return sameYear
+        ? `${date} at ${clock(then)}`
+        : `${date} ${then.getFullYear()} at ${clock(then)}`;
+}
+
 /** The exact moment, for the row's tooltip. */
 export function formatSnapshotTimestamp(timestamp: number): string {
     return new Date(timestamp).toLocaleString();

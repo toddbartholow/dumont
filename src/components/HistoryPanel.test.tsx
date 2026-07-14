@@ -71,10 +71,16 @@ describe("HistoryPanel", () => {
     // The label names WHICH version is on offer. The merge view it drives is shared
     // with Agent mode, whose banner reads "AI suggested changes"; letting that stand
     // over a restore would credit an AI with the user's own earlier draft.
+    //
+    // It is an ABSOLUTE clock time, deliberately, even though the ROW it came from
+    // says "30 minutes ago". The banner is written once and then sits above the diff
+    // for as long as the user takes over it, while the list ticks every minute
+    // beside it, so a relative label there would rot and end up contradicting its own
+    // row.
     await waitFor(() =>
       expect(onPreview).toHaveBeenCalledWith(
         "content of snapshot 2",
-        "Snapshot from 30 minutes ago"
+        expect.stringMatching(/^Snapshot from (today|yesterday) at \d{2}:\d{2}$/)
       )
     );
     // Nothing was written. Performing the restore is the diff view's job, and the

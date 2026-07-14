@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
     HISTORY_CHANGED_EVENT,
     formatBytes,
+    formatSnapshotClock,
     formatSnapshotTime,
     recordSnapshot,
     setHistoryConfig,
@@ -70,6 +71,38 @@ describe("formatSnapshotTime", () => {
   it("does not go negative when the snapshot is in the future", () => {
     expect(formatSnapshotTime(NOW + 5 * MINUTE, NOW)).toBe("just now");
   });
+});
+
+describe("formatSnapshotClock", () => {
+    /**
+     * The banner's label is set ONCE, when the snapshot is opened as a proposed
+     * change, and then sits over the diff for as long as the user takes to work
+     * through it. A relative time there freezes at the click and rots, until the
+     * banner says "2 minutes ago" while the row it came from, ticking once a minute
+     * two inches to its left, says "17 minutes ago". So the banner is absolute: the
+     * same instant reads the same at any later `now`.
+     */
+    it("does not rot: the same snapshot reads the same however long the review is left open", () => {
+        const taken = ago(2 * MINUTE);
+
+        const atClick = formatSnapshotClock(taken, NOW);
+        const fifteenMinutesLater = formatSnapshotClock(taken, NOW + 15 * MINUTE);
+        const twoHoursLater = formatSnapshotClock(taken, NOW + 2 * HOUR);
+
+        expect(fifteenMinutesLater).toBe(atClick);
+        expect(twoHoursLater).toBe(atClick);
+    });
+
+    it("names the day rather than counting backwards from now", () => {
+        expect(formatSnapshotClock(ago(2 * MINUTE), NOW)).toBe("today at 14:30");
+        expect(formatSnapshotClock(ago(24 * HOUR), NOW)).toBe("yesterday at 14:32");
+        expect(formatSnapshotClock(ago(3 * 24 * HOUR), NOW)).toBe("9 Mar at 14:32");
+    });
+
+    it("adds the year once the snapshot is from a different one", () => {
+        const lastYear = new Date(2024, 10, 2, 9, 5, 0).getTime();
+        expect(formatSnapshotClock(lastYear, NOW)).toBe("2 Nov 2024 at 09:05");
+    });
 });
 
 describe("formatBytes", () => {

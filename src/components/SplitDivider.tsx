@@ -8,15 +8,43 @@ interface SplitDividerProps {
 const MIN_RATIO = 0.2;
 const MAX_RATIO = 0.8;
 
+/**
+ * The container's CONTENT box, in viewport coordinates.
+ *
+ * The split ratio must be measured against this and not against
+ * `getBoundingClientRect()`, which is the BORDER box and therefore includes
+ * padding. The two are the same rectangle right up until the container has any,
+ * and this container has plenty: it reserves `padding-left` for whichever left
+ * sidebar panel is open and `padding-right` for the AI panel. The panes size
+ * themselves with `flexBasis: <ratio>%`, and a percentage basis resolves against
+ * the content box, so measuring the pointer against the border box mixes two
+ * different coordinate systems.
+ *
+ * A right pad alone only scales the answer, which is wrong but stays monotonic. A
+ * LEFT pad also shifts the origin, so the divider can never sit under the cursor:
+ * grab it dead centre with a 288px panel open and it jumps ~100px away on the
+ * first pixel of movement, and the arrow keys drive it the wrong way.
+ *
+ * `getComputedStyle` reports the USED value here, so the `min(288px, 90vw)` in the
+ * style prop arrives already resolved to pixels.
+ */
+function contentBox(c: HTMLElement): { left: number; width: number } {
+    const rect = c.getBoundingClientRect();
+    const cs = getComputedStyle(c);
+    const padLeft = parseFloat(cs.paddingLeft) || 0;
+    const padRight = parseFloat(cs.paddingRight) || 0;
+    return { left: rect.left + padLeft, width: rect.width - padLeft - padRight };
+}
+
 export function SplitDivider({ onDrag, containerRef }: SplitDividerProps) {
     const draggingRef = useRef(false);
 
     const computeRatio = useCallback((clientX: number) => {
         const c = containerRef.current;
         if (!c) return 0.5;
-        const rect = c.getBoundingClientRect();
-        const x = clientX - rect.left;
-        const r = x / rect.width;
+        const { left, width } = contentBox(c);
+        if (width <= 0) return 0.5;
+        const r = (clientX - left) / width;
         return Math.min(MAX_RATIO, Math.max(MIN_RATIO, r));
     }, [containerRef]);
 
@@ -39,26 +67,35 @@ export function SplitDivider({ onDrag, containerRef }: SplitDividerProps) {
         document.body.style.userSelect = "";
     }, []);
 
-    // Keyboard accessibility: arrow keys nudge the divider
+    // Keyboard accessibility: arrow keys nudge the divider.
+    //
+    // The base ratio is read back off the live layout, so it has to divide by the
+    // CONTENT width for the same reason computeRatio does. Dividing the left pane by
+    // the border-box width understates the ratio whenever a panel is open, and it
+    // understates it by enough to invert the control: with a left panel open,
+    // ArrowRight computed a "current + 0.02" that was still smaller than the ratio
+    // actually on screen, so pressing right made the editor NARROWER, and both arrows
+    // walked it down to the minimum.
+    const nudge = useCallback((delta: number) => {
+        const c = containerRef.current;
+        if (!c) return;
+        const { width } = contentBox(c);
+        if (width <= 0) return;
+        const current = (c.querySelector("[data-split-left]") as HTMLElement)
+            ?.getBoundingClientRect().width ?? 0;
+        const r = current / width + delta;
+        onDrag(Math.min(MAX_RATIO, Math.max(MIN_RATIO, r)));
+    }, [containerRef, onDrag]);
+
     const onKeyDown = useCallback((e: React.KeyboardEvent) => {
         if (e.key === "ArrowLeft") {
             e.preventDefault();
-            const c = containerRef.current;
-            if (c) {
-                const current = (c.querySelector("[data-split-left]") as HTMLElement)?.getBoundingClientRect().width ?? 0;
-                const total = c.getBoundingClientRect().width;
-                onDrag(Math.max(MIN_RATIO, current / total - 0.02));
-            }
+            nudge(-0.02);
         } else if (e.key === "ArrowRight") {
             e.preventDefault();
-            const c = containerRef.current;
-            if (c) {
-                const current = (c.querySelector("[data-split-left]") as HTMLElement)?.getBoundingClientRect().width ?? 0;
-                const total = c.getBoundingClientRect().width;
-                onDrag(Math.min(MAX_RATIO, current / total + 0.02));
-            }
+            nudge(0.02);
         }
-    }, [containerRef, onDrag]);
+    }, [nudge]);
 
     useEffect(() => {
         return () => {

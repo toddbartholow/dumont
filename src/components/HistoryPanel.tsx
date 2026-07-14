@@ -4,6 +4,7 @@ import {
     HISTORY_CHANGED_EVENT,
     clearHistory,
     formatBytes,
+    formatSnapshotClock,
     formatSnapshotTime,
     formatSnapshotTimestamp,
     listSnapshots,
@@ -20,8 +21,9 @@ interface HistoryPanelProps {
     enabled: boolean;
     /** Turn files.history on from the panel's disabled state. */
     onEnable: () => void;
-    /** Show a snapshot as a proposed change, diffed against the live document. */
-    /** Show this snapshot as a proposed change, labelled with which version it is. */
+    /** Show a snapshot as a proposed change, diffed against the live document, with
+     *  a label naming which version it is (the review banner is shared with the AI
+     *  flow, so it has to be told). */
     onPreview: (text: string, label: string) => void;
     onError: (message: string) => void;
     onClose: () => void;
@@ -138,7 +140,13 @@ export function HistoryPanel({
                 // Name the version in the review banner. The banner is shared with
                 // Agent mode, where it reads "AI suggested changes", and leaving that
                 // in place would credit an AI with the user's own older draft.
-                onPreview(text, `Snapshot from ${formatSnapshotTime(snapshot.timestamp, Date.now())}`);
+                //
+                // An absolute clock time, NOT the relative one the rows use. The
+                // banner is written once and then sits there for however long the diff
+                // takes to work through, so a relative label would rot in place and
+                // end up contradicting the very row it came from, which is still
+                // ticking a couple of inches away.
+                onPreview(text, `Snapshot from ${formatSnapshotClock(snapshot.timestamp)}`);
             } catch {
                 onError("Could not read that snapshot");
             }
