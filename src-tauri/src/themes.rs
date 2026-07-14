@@ -188,7 +188,7 @@ fn themes_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// Absolute path to the themes directory, for "Reveal in Finder" and for telling
 /// the user where to put a theme.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_themes_dir(app: AppHandle) -> Result<String, String> {
     Ok(themes_dir(&app)?.to_string_lossy().to_string())
 }
@@ -201,7 +201,7 @@ pub fn get_themes_dir(app: AppHandle) -> Result<String, String> {
 /// asked for a custom theme in the first place. The `Result` is kept because it is
 /// the shape of the frontend's contract, and because a future failure here might
 /// genuinely be worth reporting.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_themes(app: AppHandle) -> Result<Vec<ThemeFile>, String> {
     let Ok(dir) = themes_dir(&app) else {
         return Ok(Vec::new());

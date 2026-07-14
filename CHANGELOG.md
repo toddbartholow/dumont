@@ -66,6 +66,22 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Changed
 
+- **The app is a third smaller and no longer freezes while it starts.** There was no
+  release profile at all, so it shipped with link-time optimization off, sixteen
+  codegen units and every debug symbol still in the binary: 17.1 MB of executable, now
+  10.7 MB, with no change in behavior. (Optimizing for size rather than speed would
+  save another 2 MB, and aborting on panic another 4, but the first slows down the
+  cross-file search and the backlink scan, and the second turns any panic into an
+  instant kill with your unsaved work in memory. Neither is a good trade in an editor.)
+
+  Separately, six commands that read and write files were being dispatched onto the
+  main thread, so the window could not paint or respond while they ran. Saving a
+  setting fsynced there, which on a busy or network-mounted disk is tens to hundreds of
+  milliseconds of frozen window in response to clicking a checkbox. Worse, reading the
+  AI key from the OS keychain ran there too, and on an unsigned build macOS answers that
+  with a permission prompt and blocks until you dismiss it, which it does while the app
+  is starting. All six now run off the main thread.
+
 - **Version history is off by default** (`files.history`). It would otherwise be the
   only default that writes to your disk unasked, keeping a second copy of every
   document you save in a directory you have never heard of, and that is a decision to

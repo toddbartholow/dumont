@@ -101,9 +101,18 @@ fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(settings_dir(app)?.join(SETTINGS_FILE))
 }
 
+// Every command below is `#[tauri::command(async)]`, and the `(async)` is load-bearing.
+// A plain `#[tauri::command]` on a NON-async fn is dispatched by tauri-macros straight
+// onto the IPC/main thread, and these do blocking file I/O. `write_settings` in
+// particular ends in an fsync, which is a full durability barrier: tens to hundreds of
+// milliseconds on a busy, network-mounted or failing disk, with the window frozen for
+// every one of them, on a path the user reaches by clicking a checkbox. `(async)` puts
+// a sync fn on the blocking threadpool instead. history.rs says the same thing at
+// greater length; this module is where the rule was missed.
+
 /// Absolute path to settings.json, for "Reveal in Finder" and for showing the
 /// user where their settings actually are.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_settings_path(app: AppHandle) -> Result<String, String> {
     Ok(settings_file(&app)?.to_string_lossy().to_string())
 }
@@ -112,7 +121,7 @@ pub fn get_settings_path(app: AppHandle) -> Result<String, String> {
 ///
 /// Returns TEXT, not a parsed object: the caller needs the comments and the
 /// formatting, and a round trip through serde would throw both away.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_settings(app: AppHandle) -> Result<Option<String>, String> {
     let path = settings_file(&app)?;
     match std::fs::read_to_string(&path) {
@@ -142,7 +151,7 @@ pub fn read_settings(app: AppHandle) -> Result<Option<String>, String> {
 /// command synchronously today, which would make a fixed name safe, but that is a
 /// property of the framework's dispatch policy and not something this function
 /// should depend on to avoid corrupting a file.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_settings(app: AppHandle, text: String) -> Result<(), String> {
     use std::io::Write;
 

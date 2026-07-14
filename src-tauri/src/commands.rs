@@ -949,7 +949,18 @@ pub async fn read_image_file(base_dir: String, rel_path: String) -> Result<Respo
 const AI_KEY_SERVICE: &str = "dumont";
 const AI_KEY_ACCOUNT: &str = "ai-api-key";
 
-#[tauri::command]
+// Both keychain commands are `#[tauri::command(async)]`, and here the `(async)` is not
+// about milliseconds, it is about the app freezing indefinitely.
+//
+// A non-async `#[tauri::command]` runs INLINE on the IPC/main thread, and the keychain
+// call is not merely slow, it is UNBOUNDED: on macOS the keychain ACL is tied to the
+// code signature, and these builds are unsigned, so the OS puts up "dumont wants to use
+// your confidential information" and `SecKeychainFindGenericPassword` blocks until the
+// user answers it. On Linux the Secret Service may need to unlock gnome-keyring first.
+// `initAIKey()` calls get_ai_key on mount, so the main thread was parked behind a modal
+// dialog while the app was starting: the window could not paint or respond until the
+// prompt was dismissed. On the threadpool, the prompt is just a prompt.
+#[tauri::command(async)]
 pub fn get_ai_key() -> Result<String, String> {
     let entry = keyring::Entry::new(AI_KEY_SERVICE, AI_KEY_ACCOUNT).map_err(|e| e.to_string())?;
     match entry.get_password() {
@@ -959,7 +970,7 @@ pub fn get_ai_key() -> Result<String, String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_ai_key(key: String) -> Result<(), String> {
     let entry = keyring::Entry::new(AI_KEY_SERVICE, AI_KEY_ACCOUNT).map_err(|e| e.to_string())?;
     if key.is_empty() {
