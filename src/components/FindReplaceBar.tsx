@@ -47,6 +47,18 @@ export function FindReplaceBar({
     // query, which re-renders this dialog (and re-fires the auto-jump effect
     // below) on every character typed in the editor.
     useEffect(() => {
+        // A CLOSED find bar must not search, and must not jump the caret.
+        //
+        // This component is mounted unconditionally by CodeEditor and only hides
+        // itself with `if (!isOpen) return null` further down, so without this guard
+        // its effects keep running after Escape. The query is not cleared on close
+        // either, so every keystroke re-ran findAll against the old query, and when an
+        // edit shifted a match's offset the bail-out below failed, `match` changed
+        // identity, and the auto-jump effect fired onJumpTo: the caret was yanked out
+        // from under the user, mid-sentence, to a match they had dismissed. Worse,
+        // `selectionStart` is only sampled when Ctrl+F is pressed, so which match it
+        // jumped to was arbitrary.
+        if (!isOpen) return;
         // Debounce a touch: recomputing on every keystroke is fine for plain
         // text but a pathological regex (e.g. catastrophic backtracking) over a
         // large document shouldn't run once per typed character.
@@ -73,17 +85,20 @@ export function FindReplaceBar({
         });
         }, 100);
         return () => window.clearTimeout(id);
-    }, [content, query, caseSensitive, regex, selectionStart]);
+    }, [isOpen, content, query, caseSensitive, regex, selectionStart]);
 
-    // Auto-jump to active match
+    // Auto-jump to active match. Guarded on isOpen for the same reason as above: this
+    // is the effect that actually moves the caret, so it is the one that must not run
+    // for a bar the user has closed.
     useEffect(() => {
+        if (!isOpen) return;
         if (match.activeIdx === -1) return;
         const start = match.matches[match.activeIdx];
         const len = matchLength(content, start, query, caseSensitive, regex);
         if (len > 0) onJumpTo(start, start + len);
         // We intentionally don't depend on onJumpTo to avoid loops
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [match.activeIdx, match.matches]);
+    }, [isOpen, match.activeIdx, match.matches]);
 
     const next = useCallback(() => {
         setMatch((prev) => {

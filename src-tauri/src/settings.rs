@@ -50,12 +50,33 @@ impl SettingsState {
     ///
     /// Comparing content cannot make either mistake. If the bytes differ from what
     /// we wrote, someone else wrote them, however long ago that was.
+    ///
+    /// It TAKES the remembered text rather than peeking at it, and that is the whole
+    /// point: an echo happens exactly once, so the memory must be spent when it is
+    /// used. Peeking left `last_written` set forever, which quietly changed the
+    /// question from "is this the echo of our last write?" to "is this any text this
+    /// app has EVER written?", and those are not the same question:
+    ///
+    ///   1. The app writes v1 when the user ticks a box. The watcher sees v1 and
+    ///      suppresses it. Correct, and the memory is now spent.
+    ///   2. The user opens settings.json in vim, adds a line, saves. The watcher sees
+    ///      v2, which is not v1, emits, and the app reloads. Correct.
+    ///   3. The user presses `u` and saves again. The file is byte-identical to v1.
+    ///      Under the old code that still matched, so the undo was swallowed: the app
+    ///      went on believing v2, and the next click wrote v2 back over the file,
+    ///      silently reverting an edit the user had made by hand.
+    ///
+    /// Taking it costs at most one redundant reload, in the case where a single write
+    /// somehow arrives as two debounced batches. A redundant reload is invisible. A
+    /// swallowed edit is the bug this function exists to prevent.
     fn is_echo_of_our_own_write(&self, on_disk: &str) -> bool {
-        self.last_written
-            .lock()
-            .unwrap()
-            .as_deref()
-            .is_some_and(|ours| ours == on_disk)
+        let mut last = self.last_written.lock().unwrap();
+        if last.as_deref() == Some(on_disk) {
+            *last = None;
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -215,6 +236,55 @@ mod tests {
         assert!(
             state.is_echo_of_our_own_write(OURS),
             "the file holds exactly what we put there, so there is nothing to reload"
+        );
+    }
+
+    /// An echo is consumed, not remembered forever.
+    ///
+    /// The memory answers "is this the echo of our LAST write?", and a write echoes
+    /// exactly once. Leaving it set turned the question into "is this any text this
+    /// app has ever written?", which swallows a real edit that happens to restore an
+    /// earlier state. The user's undo is precisely that edit.
+    ///
+    /// Walk it: we write v1 and suppress its echo. The user edits the file by hand to
+    /// v2; we see v2, emit, and the frontend now holds v2. The user hits `u` in their
+    /// editor and saves, so the file is byte-identical to v1 again. That is a real
+    /// external edit and it MUST be reported. Under the old peek it matched the
+    /// still-remembered v1 and was dropped, the app went on believing v2, and the next
+    /// settings click wrote v2 straight back over the file.
+    #[test]
+    fn an_external_edit_that_restores_what_we_once_wrote_is_still_an_external_edit() {
+        let state = SettingsState::default();
+
+        // 1. We write v1 and see its echo.
+        state.remember_our_write(OURS);
+        assert!(state.is_echo_of_our_own_write(OURS), "our own echo, suppressed");
+
+        // 2. The user edits the file by hand. Different bytes, so we report it.
+        let theirs = "{\n  \"editor.minimap\": true,\n  \"appearance.theme\": \"paper\"\n}\n";
+        assert!(!state.is_echo_of_our_own_write(theirs), "their edit, reported");
+
+        // 3. The user undoes it. The file is byte-identical to v1, but WE did not
+        //    write it this time: they did. It is an external edit like any other.
+        assert!(
+            !state.is_echo_of_our_own_write(OURS),
+            "their undo restored bytes we once wrote, but we did not write them now; \
+             swallowing this loses the undo and the next click reverts it"
+        );
+    }
+
+    /// A second event carrying our own text, with no write in between, is also
+    /// external. It is the same rule as the test above stated at its narrowest, and it
+    /// is what stops the memory from being a permanent blindfold.
+    #[test]
+    fn only_the_first_echo_of_a_write_is_suppressed() {
+        let state = SettingsState::default();
+        state.remember_our_write(OURS);
+
+        assert!(state.is_echo_of_our_own_write(OURS), "the echo");
+        assert!(
+            !state.is_echo_of_our_own_write(OURS),
+            "a SECOND event with the same bytes is someone else writing it back"
         );
     }
 

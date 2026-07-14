@@ -3,8 +3,25 @@
 
 // Extends Vitest's `expect` with jest-dom matchers (toBeInTheDocument, etc.) and
 // their TypeScript types. Loaded via vitest.config.ts `setupFiles`.
-import { vi } from "vitest";
+import { afterEach, vi } from "vitest";
+import { cleanup } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
+
+// Unmount whatever the last test rendered. React Testing Library only registers
+// this for you when `globals: true`, and this project runs with explicit imports
+// instead, so without this line NOTHING unmounts and every render piles up in the
+// same jsdom document.
+//
+// The suite was not merely untidy because of it, it was passing on luck: with
+// `--sequence.shuffle`, seeds 777 and 98765 fail (`AIBubble.test.tsx` finds two
+// "Continue" buttons, one of them left behind by an earlier file) while seed 42
+// passes. Four files had noticed and were calling `afterEach(cleanup)` themselves;
+// the rest had not. Doing it HERE means a new test file cannot forget, which is the
+// only version of this fix that stays fixed.
+//
+// The worst leak was `useAutosave.test.ts`: leaked hooks each holding a live
+// debounce timer, under fake timers, in a file asserting exact save counts.
+afterEach(cleanup);
 
 // There is no Tauri backend under jsdom. SettingsProvider writes settings.json
 // through invoke(), and a component test that toggles a setting must not fail on

@@ -264,10 +264,6 @@ export function setKnownThemeIds(ids: readonly string[]): void {
     knownThemeIds = ids;
 }
 
-export function getKnownThemeIds(): readonly string[] {
-    return knownThemeIds;
-}
-
 export type Settings = Record<string, SettingValue>;
 
 /** Every default, as the object the app falls back to. */

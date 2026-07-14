@@ -47,10 +47,6 @@ export function setHistoryConfig(next: HistoryConfig): void {
     config = next;
 }
 
-export function getHistoryConfig(): HistoryConfig {
-    return config;
-}
-
 /**
  * Record a save, if history is on. Never throws.
  *

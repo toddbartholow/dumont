@@ -62,14 +62,17 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers) {
                 s.toggleFullscreen();
                 return;
             }
-            // Ctrl+Shift+E - Toggle file explorer (check before Ctrl+E)
-            if (e.ctrlKey && e.shiftKey && e.key === "E") {
+            // Ctrl+Shift+E - Toggle file explorer (check before Ctrl+E).
+            // Match both cases: with CapsLock on, Shift INVERTS it, so Shift+e reports
+            // "e" and a check for "E" alone silently does nothing. Every other shortcut
+            // in this file already guards for that; these two were missed.
+            if (e.ctrlKey && e.shiftKey && (e.key === "e" || e.key === "E")) {
                 e.preventDefault();
                 if (s.hasFile) s.handleToggleFileExplorer();
                 return;
             }
-            // Ctrl+Shift+O - Toggle TOC (check before Ctrl+O)
-            if (e.ctrlKey && e.shiftKey && e.key === "O") {
+            // Ctrl+Shift+O - Toggle TOC (check before Ctrl+O). Same CapsLock trap.
+            if (e.ctrlKey && e.shiftKey && (e.key === "o" || e.key === "O")) {
                 e.preventDefault();
                 if (s.hasFile) s.handleToggleTOC();
                 return;

@@ -14,7 +14,7 @@ import { BUILTIN_THEMES } from "../themes";
 
 describe("generateHTML", () => {
     it("wraps the content in a standalone HTML document", () => {
-        const out = generateHTML("<p>Hello</p>", "My Doc", "dark", "inter", 16);
+        const out = generateHTML("<p>Hello</p>", "My Doc", "dark", "inter", 16, []);
         expect(out).toContain("<!DOCTYPE html>");
         expect(out).toContain("<title>My Doc</title>");
         expect(out).toContain("<p>Hello</p>");
@@ -22,23 +22,23 @@ describe("generateHTML", () => {
     });
 
     it("escapes HTML-special characters in the title (XSS-safe)", () => {
-        const out = generateHTML("<p>x</p>", '<script>alert(1)</script>&"', "dark", "inter", 16);
+        const out = generateHTML("<p>x</p>", '<script>alert(1)</script>&"', "dark", "inter", 16, []);
         expect(out).toContain("&lt;script&gt;alert(1)&lt;/script&gt;&amp;&quot;");
         expect(out).not.toContain("<title><script>");
     });
 
     it("includes the export footer by default and omits it when disabled", () => {
-        expect(generateHTML("<p>x</p>", "t", "dark", "inter", 16)).toContain("Exported from Dumont");
-        expect(generateHTML("<p>x</p>", "t", "dark", "inter", 16, false)).not.toContain("Exported from Dumont");
+        expect(generateHTML("<p>x</p>", "t", "dark", "inter", 16, [])).toContain("Exported from Dumont");
+        expect(generateHTML("<p>x</p>", "t", "dark", "inter", 16, [], false)).not.toContain("Exported from Dumont");
     });
 
     it("applies theme-specific colors", () => {
-        expect(generateHTML("<p>x</p>", "t", "dark", "inter", 16)).toContain("#0a0a0a");
-        expect(generateHTML("<p>x</p>", "t", "paper", "inter", 16)).toContain("#f5f0e6");
+        expect(generateHTML("<p>x</p>", "t", "dark", "inter", 16, [])).toContain("#0a0a0a");
+        expect(generateHTML("<p>x</p>", "t", "paper", "inter", 16, [])).toContain("#f5f0e6");
     });
 
     it("applies the selected font family and size", () => {
-        const out = generateHTML("<p>x</p>", "t", "dark", "inter", 18);
+        const out = generateHTML("<p>x</p>", "t", "dark", "inter", 18, []);
         expect(out).toContain("'Inter'");
         expect(out).toContain("18px");
     });
@@ -46,15 +46,15 @@ describe("generateHTML", () => {
     // The size is an arbitrary number now, not a small/medium/large enum, so an
     // export has to honor whatever the user typed rather than snap to a preset.
     it("bakes an arbitrary font size into the export CSS", () => {
-        expect(generateHTML("<p>x</p>", "t", "dark", "inter", 21)).toContain("21px");
+        expect(generateHTML("<p>x</p>", "t", "dark", "inter", 21, [])).toContain("21px");
         // Out-of-range values clamp instead of emitting nonsense.
-        expect(generateHTML("<p>x</p>", "t", "dark", "inter", 999)).toContain("32px");
+        expect(generateHTML("<p>x</p>", "t", "dark", "inter", 999, [])).toContain("32px");
     });
 
     // ==highlight== and definition lists render in the preview DOM that exports
     // capture, so the export stylesheet must ship matching rules (SYNTAX-01).
     it("ships mark and definition-list styling in the export CSS", () => {
-        const out = generateHTML("<p>x</p>", "t", "dark", "inter", 16);
+        const out = generateHTML("<p>x</p>", "t", "dark", "inter", 16, []);
         expect(out).toMatch(/mark \{[^}]*background: rgba\(255, 196, 0, 0\.35\)/);
         expect(out).toMatch(/dt \{[^}]*font-weight: 600/);
         expect(out).toMatch(/dd \{[^}]*margin: 0 0 0\.25rem 1\.5rem/);
@@ -69,7 +69,7 @@ describe("generateHTML", () => {
     // and the test would have gone on passing while saying so.
     it("highlights with the same amber the app uses, on every theme", () => {
         for (const { id } of BUILTIN_THEMES) {
-            expect(generateHTML("<p>x</p>", "t", id, "inter", 16), id)
+            expect(generateHTML("<p>x</p>", "t", id, "inter", 16, []), id)
                 .toMatch(/mark \{[^}]*background: rgba\(255, 196, 0, 0\.35\)/);
         }
     });
@@ -77,7 +77,7 @@ describe("generateHTML", () => {
     // Mermaid SVGs carry an inline natural-size max-width from the preview;
     // export CSS must scale them to the column or they render tiny.
     it("ships column-scaling CSS for rendered mermaid diagrams", () => {
-        const out = generateHTML("<p>x</p>", "t", "dark", "inter", 16);
+        const out = generateHTML("<p>x</p>", "t", "dark", "inter", 16, []);
         expect(out).toContain(".mermaid-rendered > svg");
         expect(out).toContain("max-width: none !important");
         // Diagrams must not be sliced mid-box when printing to PDF.

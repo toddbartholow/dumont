@@ -23,7 +23,13 @@ import { TestProviders } from "../test/providers";
 import { generateHTML } from "../utils/exportUtils";
 import { THEMES } from "../utils/appearanceOptions";
 import type { Theme } from "../context/ThemeContext";
-import { BUILTIN_THEMES, CODE_TOKEN_NAMES, THEME_TOKEN_NAMES, resolveThemeStyles } from "./index";
+import {
+    BUILTIN_THEMES,
+    CODE_TOKEN_NAMES,
+    THEME_TOKEN_NAMES,
+    resolveThemeStyles,
+    type ThemeDef,
+} from "./index";
 import { contrastRatio } from "./contrast";
 
 const IDS = BUILTIN_THEMES.map((t) => t.id as Theme);
@@ -70,7 +76,7 @@ describe.each(IDS)("the %s theme", (id) => {
     it("bakes those same tokens into an export, and invents no color of its own", () => {
         const tokens = resolveThemeStyles(id);
         const values = new Set(Object.values(tokens));
-        const css = generateHTML("<p>x</p>", "t", id, "inter", 16);
+        const css = generateHTML("<p>x</p>", "t", id, "inter", 16, []);
 
         for (const color of colorsIn(css)) {
             expect(
@@ -82,7 +88,7 @@ describe.each(IDS)("the %s theme", (id) => {
 
     it("carries the tokens an exported document actually needs", () => {
         const t = resolveThemeStyles(id);
-        const css = generateHTML("<p>x</p>", "t", id, "inter", 16);
+        const css = generateHTML("<p>x</p>", "t", id, "inter", 16, []);
 
         expect(css).toContain(`background-color: ${t["--bg-primary"]}`);
         expect(css).toContain(`color: ${t["--text-primary"]}`);
@@ -115,7 +121,7 @@ describe("the drift this refactor deleted", () => {
         // Guard the guard: if the theme ever adopts this color again on purpose,
         // this is what tells you to delete the row rather than chase a ghost.
         expect(now).not.toBe(stale);
-        const css = generateHTML("<p>x</p>", "t", theme, "inter", 16);
+        const css = generateHTML("<p>x</p>", "t", theme, "inter", 16, []);
         expect(css).toContain(now);
         expect(css).not.toContain(stale);
     });
@@ -126,10 +132,60 @@ describe("the drift this refactor deleted", () => {
     it("no longer paints every theme's functions with the dark theme's green", () => {
         for (const id of ["light", "paper", "dracula"] as Theme[]) {
             const t = resolveThemeStyles(id);
-            const css = generateHTML("<p>x</p>", "t", id, "inter", 16);
+            const css = generateHTML("<p>x</p>", "t", id, "inter", 16, []);
             expect(css).toContain(`.hljs-function { color: ${t["--status-saved"]}; }`);
             expect(css).not.toContain("#22c55e"); // the dark theme's, and only the dark theme's
         }
+    });
+});
+
+/**
+ * The hole the built-in-only loop above left open.
+ *
+ * Every test in this file iterates `IDS`, the ten BUILT-IN themes, and none of them
+ * ever passed a user theme. `resolveThemeStyles(id, extra)` needs `extra` to find a
+ * theme the app did not ship, and the export path was calling it without one: a custom
+ * theme's id was not found, the merge chain came back empty, and the export silently
+ * fell back to the base (dark) palette. So a user with their own theme exported a
+ * document painted in a theme they had never chosen, the app looked right the whole
+ * time, and every one of these parity tests passed.
+ *
+ * A guard that only checks the cases the code already gets right is not a guard.
+ */
+describe("a theme the user wrote themselves", () => {
+    const MINE: ThemeDef = {
+        id: "mine",
+        name: "Mine",
+        type: "light",
+        tokens: {
+            "--bg-primary": "#fdf1e0",
+            "--text-primary": "#2b1d0e",
+            "--syntax-h1": "#b5122e",
+            "--code-bg": "#f3e3c9",
+        },
+    };
+
+    it("is what the export paints with, not the built-in dark theme", () => {
+        const mine = resolveThemeStyles("mine" as Theme, [MINE]);
+        const css = generateHTML("<p>x</p>", "t", "mine" as Theme, "inter", 16, [MINE]);
+
+        expect(css).toContain(`background-color: ${mine["--bg-primary"]}`);
+        expect(css).toContain(`color: ${mine["--text-primary"]}`);
+        expect(css).toContain(`color: ${mine["--syntax-h1"]}`);
+        expect(css).toContain(`background: ${mine["--code-bg"]}`);
+
+        // And specifically NOT the dark built-in, which is what it used to fall back to.
+        const dark = resolveThemeStyles("dark");
+        expect(css).not.toContain(`background-color: ${dark["--bg-primary"]}`);
+    });
+
+    it("inherits the base for tokens it does not define, rather than being discarded", () => {
+        const mine = resolveThemeStyles("mine" as Theme, [MINE]);
+        const css = generateHTML("<p>x</p>", "t", "mine" as Theme, "inter", 16, [MINE]);
+
+        // MINE says nothing about --accent, so the merge chain supplies one. Whatever
+        // it is, the export must paint with the SAME one the app does.
+        expect(css).toContain(`border-left: 4px solid ${mine["--accent"]}`);
     });
 });
 

@@ -26,7 +26,10 @@ type ExportFormat = 'html' | 'pdf' | 'docx';
 export function ExportMenu({ fileName, getExportHtml, onSuccess, onError }: ExportMenuProps) {
     const [isOpen, setIsOpen] = useState(false);
     const [isExporting, setIsExporting] = useState(false);
-    const { theme, font, fontSize } = useTheme();
+    // userThemes is threaded into the export: without it, resolveThemeStyles cannot
+    // find a custom theme's id and the exported document silently falls back to the
+    // built-in dark palette. See generateExportCSS.
+    const { theme, font, fontSize, userThemes } = useTheme();
     const menuRef = useRef<HTMLDivElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
     const onMenuKeyDown = useDropdownKeyboard(isOpen, panelRef, () => setIsOpen(false));
@@ -69,7 +72,7 @@ export function ExportMenu({ fileName, getExportHtml, onSuccess, onError }: Expo
             const mod = await loadExportModule();
             if (format === 'html') {
                 // exportToHTML returns false when the save dialog is cancelled.
-                if (await mod.exportToHTML(htmlContent, fileName, theme, font, fontSize)) {
+                if (await mod.exportToHTML(htmlContent, fileName, theme, font, fontSize, userThemes)) {
                     onSuccess?.('HTML');
                 }
             } else if (format === 'docx') {

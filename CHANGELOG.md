@@ -11,6 +11,75 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-07-14
+
+### Fixed
+
+- **Two saves of the same document at once could corrupt it. Update from 0.3.0.**
+  `save_file` built its temporary file's name from the document's path and the process
+  id alone, so two saves of one document computed the same temp path. Creating a file
+  truncates it, so the second writer truncated the first mid-write, the two interleaved
+  at their own offsets, and whichever finished first renamed a splice of both over the
+  document. The other then reported "Failed to save file" for a save that had just
+  helped destroy it. A test that runs forty concurrent pairs corrupted the file on the
+  first round; the temp name now carries a per-call counter, and that test pins it.
+
+  This was not exotic. Autosave arms its timer on your last keystroke, and Ctrl+S does
+  not change the text, so the timer is never cleared and both saves end up in flight.
+  Two quick presses of Ctrl+S did it just as well.
+
+- **A closed find bar could yank the caret out of the sentence you were typing.** The
+  bar is mounted even when hidden and did not clear its query on Escape, so it went on
+  searching. Once an edit shifted a match's offset it would jump the selection back to
+  a match you had already dismissed, at a position decided by wherever the cursor
+  happened to be when you first pressed Ctrl+F.
+
+- **Exporting to HTML while using a theme of your own painted the document in the
+  built-in dark theme instead.** The export resolved the theme without being told about
+  user themes, so a custom id was not found and quietly fell back to the base palette.
+
+- **An edit to `settings.json` made outside Dumont could be swallowed for good.** The
+  app remembers what it last wrote so it can ignore the echo of its own save, but it
+  never forgot it, so "the echo of our last write" had really come to mean "any text
+  this app has ever written, forever". Edit the file by hand, then undo that edit back
+  to something Dumont had written before, and the app never noticed the undo and later
+  wrote its stale copy back over it.
+
+- **A file named `NOTES.MD` was invisible to the app that had just opened it.** Every
+  place that decides what counts as a markdown file spelled the test out for itself,
+  and all of them compared the extension case-sensitively. macOS and Windows match file
+  associations without regard to case, so the system really does hand an uppercase file
+  to Dumont: double-clicking it raised the window and did nothing, and the file was
+  missing from the explorer, from search and from backlinks, while File > Open opened it
+  quite happily. There is one definition of "markdown file" now, and it ignores case.
+
+- **`Ctrl+Shift+E` and `Ctrl+Shift+O` did nothing with CapsLock on.** CapsLock inverts
+  Shift, so the key arrives lowercase and the two shortcuts were testing for the
+  uppercase letter only. The file explorer and the outline are reachable again.
+
+- **The placeholder shown while an image loads was invisible on every theme.** It was
+  painted with a color token that no theme defines.
+
+- **Exported code blocks lost their monospace fallback on Linux.** The export carried
+  its own copy of the font stack and the copy had drifted, dropping the one entry that
+  Linux actually resolves. It now uses the same stack as the app.
+
+### Changed
+
+- **Version history is off by default** (`files.history`). It would otherwise be the
+  only default that writes to your disk unasked, keeping a second copy of every
+  document you save in a directory you have never heard of, and that is a decision to
+  hand to you rather than make for you. The History panel says so plainly instead of
+  showing an empty list, warns that nothing before now is recorded, and turns it on in
+  a click.
+
+- **The AI assistant is off by default** (`ai.enabled`). Dumont is a prose editor
+  first, and the writer opening a Markdown file has not asked for an assistant. The
+  setting gates the titlebar button, the panel, the command palette entries and Alt+J,
+  so off means the app has no AI surface in it at all rather than a dormant one. Turn
+  it on in Settings > AI, which is where its endpoint and model have to be configured
+  in any case. Word wrap is now the only thing switched on out of the box.
+
 ## [0.3.0] - 2026-07-14
 
 ### Added
@@ -35,13 +104,11 @@ divider is the upstream project's changelog, retained for provenance.
 
 - **Local version history: every save takes a snapshot, and any snapshot can be
   brought back.** `Ctrl+Shift+H`, the clock icon in the status bar, View > Version
-  History, or the command palette. OFF until you turn it on (`files.history`): it
-  would otherwise be the only default that writes to your disk unasked, keeping a
-  second copy of every document you save in a directory you have never heard of, and
-  that is a decision to hand to you rather than make for you. The panel says so
-  plainly instead of showing an empty list, and turns it on in a click. Snapshots
-  live in the app's data directory, not next to the document, so nothing appears in
-  your folders and nothing lands in your git repo.
+  History, or the command palette. On by default (`files.history`), because a
+  safety net you have to know about and go and switch on is not one: the moment it
+  becomes useful is the moment it is too late to have enabled it. Snapshots live in
+  the app's data directory, not next to the document, so nothing appears in the
+  user's folders and nothing lands in their git repo.
 
   Restoring is a PROPOSAL, not an act. Picking a snapshot loads it into the same
   diff view the AI review uses: the old text arrives as a proposed change against
@@ -107,13 +174,6 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Changed
 
-- **The AI assistant is off by default** (`ai.enabled`). Dumont is a prose editor
-  first, and the writer opening a Markdown file has not asked for an assistant. The
-  setting gates the titlebar button, the panel, the command palette entries and
-  Alt+J, so off means the app has no AI surface in it at all rather than a dormant
-  one. Turn it on in Settings > AI, which is where its endpoint and model have to be
-  configured in any case. Word wrap is now the only thing switched on out of the box.
-
 - **The theme picker scrolls, and its swatches show each theme's accent.** With
   ten themes plus however many the user has written, the grid pushed Font and
   Font size off the bottom of the Appearance pane; it now has a fixed height and
@@ -125,19 +185,6 @@ divider is the upstream project's changelog, retained for provenance.
   choosing.
 
 ### Fixed
-
-- **Two saves of the same document at once could corrupt it.** `save_file` built its
-  temporary file's name from the document's path and the process id alone, so two
-  saves of one document computed the same temp path. Creating a file truncates it, so
-  the second writer truncated the first mid-write, the two interleaved at their own
-  offsets, and whichever finished first renamed a splice of both over the document.
-  The other then reported "Failed to save file" for a save that had just helped
-  destroy it. A test that runs forty concurrent pairs corrupted the file on the first
-  round; the temp name now carries a per-call counter, and that test pins it.
-
-  This was not exotic. Autosave arms its timer on your last keystroke and Ctrl+S does
-  not change the text, so the timer is never cleared and both saves end up in flight.
-  Two quick presses of Ctrl+S did it just as well.
 
 - **The left sidebar panels covered the editor instead of sitting beside it.** Each
   one is a `fixed left-0` aside 288px wide, and the editor still began at the window

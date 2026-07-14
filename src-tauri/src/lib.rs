@@ -33,7 +33,12 @@ struct LaunchFile {
 }
 
 fn is_markdown(path: &str) -> bool {
-    path.ends_with(".md") || path.ends_with(".markdown")
+    // One definition, shared with the explorer, search and the backlink scan. This
+    // used to be its own case-SENSITIVE `ends_with(".md")`, which is why double-
+    // clicking `NOTES.MD` in Finder raised the window and then did nothing: macOS and
+    // Windows match file associations case-insensitively, so the OS handed us the file
+    // and we said it was not markdown.
+    commands::is_markdown_path(std::path::Path::new(path))
 }
 
 /// First markdown path among the process arguments (skipping argv[0]).

@@ -33,7 +33,6 @@ export default defineConfig(async () => ({
       "@codemirror/autocomplete",
       "@codemirror/commands",
       "@codemirror/lint",
-      "@codemirror/search",
       "@lezer/common",
       "@lezer/highlight",
       "@lezer/lr",

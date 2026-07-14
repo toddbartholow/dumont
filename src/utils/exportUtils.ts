@@ -3,7 +3,7 @@
 
 import { Theme, FontFamily, FontSize } from '../context/ThemeContext';
 import { fontStack } from './appearanceOptions';
-import { resolveThemeStyles } from '../themes';
+import { resolveThemeStyles, type ThemeDef } from '../themes';
 import { typeScale } from './typeScale';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile, writeFile } from '@tauri-apps/plugin-fs';
@@ -17,7 +17,12 @@ import { invoke } from '@tauri-apps/api/core';
 const MARK_BG = 'rgba(255, 196, 0, 0.35)';
 
 // Generate CSS for export
-function generateExportCSS(theme: Theme, font: FontFamily, fontSize: FontSize): string {
+function generateExportCSS(
+    theme: Theme,
+    font: FontFamily,
+    fontSize: FontSize,
+    userThemes: readonly ThemeDef[]
+): string {
     // The SAME record ThemeProvider writes onto <html>, code colors included.
     //
     // This file used to carry a second, hand-maintained copy of every theme under
@@ -26,10 +31,25 @@ function generateExportCSS(theme: Theme, font: FontFamily, fontSize: FontSize): 
     // theme's colors from before it was warmed, and one hardcoded green for code
     // function names on every theme that wasn't vs2017-dark. Nothing could catch
     // any of it, because the two tables had no common source. Now there is one.
-    const c = resolveThemeStyles(theme);
+    //
+    // `userThemes` is REQUIRED, and is not defaulted to `[]` on purpose. It was
+    // omitted here, and ThemeProvider passed it, so the one function that exists to
+    // stop the export drifting from the app drifted from the app: a user theme id is
+    // not found without it, the merge chain comes back empty, and the export silently
+    // fell back to the BASE (dark) palette. Someone using a custom theme exported a
+    // document painted in a theme they had never chosen, and nothing said a word. A
+    // default of `[]` would let the next call site make exactly that mistake again.
+    const c = resolveThemeStyles(theme, userThemes);
     // Resolves a bundled id OR a custom stack, and sanitizes the latter: this
     // value is interpolated straight into a <style> block below.
     const fontFamily = fontStack(font);
+    // Code spans and blocks stay monospace under a proportional body font, and the
+    // stack comes from appearanceOptions rather than being spelled out here. This file
+    // used to carry its own copy, and it had already drifted: it was missing
+    // 'Liberation Mono', which is precisely the fallback the entry exists for on Linux,
+    // so an exported document's code blocks fell through to the browser default on the
+    // platform that needed it most.
+    const monoStack = fontStack('jetbrains-mono');
     // Same scale the app itself renders with (utils/typeScale.ts), so an export
     // matches what the user sees at whatever size they picked.
     const sizes = typeScale(fontSize);
@@ -174,7 +194,7 @@ function generateExportCSS(theme: Theme, font: FontFamily, fontSize: FontSize): 
         }
 
         code {
-            font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+            font-family: ${monoStack};
             background: ${c['--code-bg']};
             border: 1px solid ${c['--border']};
             border-radius: 0.25rem;
@@ -361,9 +381,10 @@ export function generateHTML(
     theme: Theme,
     font: FontFamily,
     fontSize: FontSize,
+    userThemes: readonly ThemeDef[],
     includeFooter: boolean = true
 ): string {
-    const css = generateExportCSS(theme, font, fontSize);
+    const css = generateExportCSS(theme, font, fontSize, userThemes);
     const safeTitle = escapeHtml(title);
     const date = new Date().toLocaleDateString('en-US', {
         year: 'numeric',
@@ -402,11 +423,12 @@ export async function exportToHTML(
     fileName: string,
     theme: Theme,
     font: FontFamily,
-    fontSize: FontSize
+    fontSize: FontSize,
+    userThemes: readonly ThemeDef[]
 ): Promise<boolean> {
     const title = fileName.replace(/\.(md|markdown)$/i, '');
     const cleaned = await prepareExportHtml(htmlContent);
-    const fullHTML = generateHTML(cleaned, title, theme, font, fontSize);
+    const fullHTML = generateHTML(cleaned, title, theme, font, fontSize, userThemes);
 
     // Use Tauri save dialog
     const filePath = await save({
@@ -655,7 +677,11 @@ export async function exportToPDF(
     // Same cleanup as HTML export — strips UI chrome (copy buttons, heading
     // anchor icons) and inlines blob: images as data: URIs.
     const cleaned = await prepareExportHtml(htmlContent);
-    const fullHTML = generateHTML(cleaned, title, 'light', font, fontSize, true);
+    // No user themes to resolve: a PDF is always rendered in the BUILT-IN 'light'
+    // theme (see `_theme` above, deliberately ignored), because a PDF is for printing
+    // and paper is white. A built-in id needs no extra definitions to resolve, so the
+    // empty list here is a fact rather than the omission that broke the HTML export.
+    const fullHTML = generateHTML(cleaned, title, 'light', font, fontSize, [], true);
 
     const canSaveSilently =
         typeof navigator !== 'undefined' &&

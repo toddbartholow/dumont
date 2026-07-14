@@ -119,6 +119,31 @@ fn mtime_ms(metadata: &std::fs::Metadata) -> u64 {
         .unwrap_or(0)
 }
 
+/// Is this a markdown file, as far as every part of the app is concerned?
+///
+/// ONE definition, deliberately, because there were four and they had drifted. The
+/// file explorer, cross-file search, the backlink scan and the OS file-open handler
+/// each spelled out `ext == "md" || ext == "markdown"` for themselves, and every one
+/// of them was case-SENSITIVE while `themes.rs` next door used
+/// `eq_ignore_ascii_case`. That is the tell that it was drift rather than intent.
+///
+/// The case matters in practice. macOS and Windows both match file associations
+/// case-insensitively, so the OS really does hand `README.MD` to Dumont, and
+/// `is_markdown` then said no: double-clicking it raised the window and did nothing.
+/// The same file was missing from the explorer, from search, and from backlinks. It
+/// could still be opened through File > Open, because `read_file` checks no
+/// extension at all, so the app would happily open a file it refused to list.
+///
+/// Deliberately NOT including `.txt`: it is openable (the File > Open dialog and the
+/// drag-drop handler both accept it) but it is not markdown, and the discovery
+/// surfaces here are markdown-vault features. `search_finds_matches_recursively...`
+/// pins that exclusion on purpose.
+pub fn is_markdown_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+}
+
 /// Read a markdown file from disk
 #[tauri::command]
 pub async fn read_file(path: String) -> Result<FileData, CommandError> {
@@ -349,9 +374,9 @@ pub async fn list_directory_files(directory: String) -> Result<Vec<FileEntry>, C
                 is_dir: true,
             });
         } else if path.is_file() {
-            // Only include .md files
-            if let Some(ext) = path.extension() {
-                if ext == "md" || ext == "markdown" {
+            // Only include markdown files, case-insensitively. See is_markdown_path.
+            {
+                if is_markdown_path(&path) {
                     entries.push(FileEntry {
                         name: entry_name,
                         path: path.to_string_lossy().to_string(),
@@ -458,11 +483,7 @@ fn search_markdown_tree(root: PathBuf, query: &str, case_sensitive: bool) -> Vec
                 stack.push(path);
                 continue;
             }
-            let is_md = path
-                .extension()
-                .map(|e| e == "md" || e == "markdown")
-                .unwrap_or(false);
-            if !is_md {
+            if !is_markdown_path(&path) {
                 continue;
             }
             files_scanned += 1;
@@ -624,11 +645,7 @@ fn scan_backlinks(dir: PathBuf, note_name: &str) -> Vec<BacklinkResult> {
         if file_name.starts_with('.') {
             continue;
         }
-        let is_md = path
-            .extension()
-            .map(|e| e == "md" || e == "markdown")
-            .unwrap_or(false);
-        if !is_md {
+        if !is_markdown_path(&path) {
             continue;
         }
         // A note does not backlink to itself.
@@ -960,9 +977,9 @@ pub fn set_ai_key(key: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_eol, find_backlinks, read_file, sanitize_image_name, save_file, scan_backlinks,
-        search_markdown_tree, validate_rel_path, wikilinks_in_line, BacklinkResult, CommandError,
-        Eol,
+        apply_eol, find_backlinks, is_markdown_path, read_file, sanitize_image_name, save_file,
+        scan_backlinks, search_markdown_tree, validate_rel_path, wikilinks_in_line, BacklinkResult,
+        CommandError, Eol,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1340,6 +1357,35 @@ mod tests {
     }
 
     #[test]
+    /// `NOTES.MD` is a markdown file. macOS and Windows match file associations
+    /// case-insensitively, so the OS hands such a file to Dumont when you double-click
+    /// it, and every gate in the app used to say no: it did not open from Finder, and
+    /// it was absent from the explorer, from search and from backlinks. It DID open
+    /// through File > Open, because read_file checks no extension at all, so the app
+    /// would open a file it refused to list.
+    #[test]
+    fn markdown_is_recognized_whatever_case_the_extension_is_written_in() {
+        use std::path::Path;
+
+        for name in ["a.md", "a.MD", "a.Md", "a.markdown", "a.MARKDOWN", "a.MarkDown"] {
+            assert!(is_markdown_path(Path::new(name)), "{name} is markdown");
+        }
+        for name in ["a.txt", "a.rs", "a.mdx", "a", "a.md.bak"] {
+            assert!(!is_markdown_path(Path::new(name)), "{name} is not markdown");
+        }
+    }
+
+    /// The scan uses the shared definition, so an uppercase note is a real backlink.
+    #[test]
+    fn backlinks_see_an_uppercase_extension() {
+        let dir = TempDir::new();
+        dir.write("SHOUTING.MD", "A link to [[Foo]] from a file named in caps.");
+
+        let results = scan_backlinks(dir.path(), "Foo");
+
+        assert_eq!(flatten(&results), vec![("SHOUTING.MD", 1, None)]);
+    }
+
     fn backlinks_exclude_self_and_do_not_descend() {
         let dir = TempDir::new();
         // The note itself, linking to itself: not a backlink. Matched on the file

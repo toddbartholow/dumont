@@ -357,7 +357,11 @@ function LocalImage({ src, alt, baseDir, ...props }: { src: string; alt: string;
     if (!imageSrc) {
         return (
             <div className="my-4 p-4 border border-[var(--border-subtle)] rounded-lg bg-[var(--bg-secondary)] animate-pulse">
-                <div className="h-32 bg-[var(--bg-tertiary)] rounded"></div>
+                {/* --bg-hover, not --bg-tertiary: the latter is not a theme token. No
+                    theme defines it, nothing writes it onto <html>, and this codebase
+                    never uses the var(--x, fallback) form, so it resolved to nothing
+                    and this loading bar was invisible on every theme. */}
+                <div className="h-32 bg-[var(--bg-hover)] rounded"></div>
             </div>
         );
     }

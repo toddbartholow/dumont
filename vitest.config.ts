@@ -19,14 +19,33 @@ export default defineConfig({
         // and EditorState.create rejects extensions built by the other copy
         // ("Unrecognized extension value"). Vite's dep pre-bundling hides this
         // in dev/build, so it only bites in tests.
-        dedupe: ["@codemirror/state", "@codemirror/view", "@codemirror/language", "@codemirror/autocomplete", "@codemirror/lint"],
+        //
+        // This list MUST match vite.config.ts's, and it did not: that file deduped
+        // ten packages while this one deduped five, under a comment in vite.config.ts
+        // claiming the two mirror each other. The five missing ones (@codemirror/
+        // commands, @codemirror/search, and the three @lezer packages) simply have no
+        // nested copies today, which is the only reason the divergence never bit.
+        dedupe: [
+            "@codemirror/state",
+            "@codemirror/view",
+            "@codemirror/language",
+            "@codemirror/autocomplete",
+            "@codemirror/commands",
+            "@codemirror/lint",
+            "@lezer/common",
+            "@lezer/highlight",
+            "@lezer/lr",
+        ],
     },
     test: {
         environment: "jsdom",
         // Vitest normally hands node_modules to Node's resolver, which happily
         // loads the nested copies and ignores `resolve.dedupe` above — inline
-        // the CodeMirror family so the deduped Vite resolution is used.
-        server: { deps: { inline: [/@codemirror[\\/]/] } },
+        // the CodeMirror family so the deduped Vite resolution is used. @lezer is
+        // in the pattern because the dedupe list above covers it and this regex used
+        // to not, so the three @lezer packages were deduped by Vite and then handed
+        // to Node's resolver anyway, which is the same bug one layer down.
+        server: { deps: { inline: [/@codemirror[\\/]/, /@lezer[\\/]/] } },
         setupFiles: ["./src/test/setup.ts"],
         include: ["src/**/*.{test,spec}.{ts,tsx}"],
         css: false,

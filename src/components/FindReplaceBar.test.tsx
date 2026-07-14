@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
 import { render, fireEvent, waitFor, screen, cleanup } from "@testing-library/react";
 import { CodeEditor } from "./CodeEditor";
+import { FindReplaceBar } from "./FindReplaceBar";
 import { TestProviders } from "../test/providers";
 import { installCodeMirrorDomPolyfills } from "../test/codemirrorDom";
 
@@ -62,5 +63,69 @@ describe("FindReplaceBar focus ownership", () => {
 
         expect(document.activeElement).toBe(input);
         expect(onChange).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * A CLOSED find bar must be inert.
+ *
+ * CodeEditor mounts this component unconditionally and it only hides itself with
+ * `if (!isOpen) return null`, so its effects keep running after Escape. It does not
+ * clear the query on close either. Both effects therefore kept going: every keystroke
+ * in the document re-ran the search against the dismissed query, and when an edit
+ * shifted a match's offset the memo bail-out failed, `match` changed identity, and the
+ * auto-jump effect called onJumpTo. The caret was dragged out of the sentence the user
+ * was typing and back to a match they had already dismissed.
+ *
+ * Rendering it directly (rather than through CodeEditor) is the point: nothing in the
+ * suite had ever rendered this component CLOSED, which is exactly why the bug survived.
+ */
+describe("a closed FindReplaceBar", () => {
+    const props = (over: Partial<React.ComponentProps<typeof FindReplaceBar>> = {}) => ({
+        isOpen: true,
+        content: "hello world hello",
+        selectionStart: 0,
+        onClose: vi.fn(),
+        onReplace: vi.fn(),
+        onJumpTo: vi.fn(),
+        ...over,
+    });
+
+    it("does not move the caret when the document changes after it is closed", async () => {
+        const onJumpTo = vi.fn();
+        const p = props({ onJumpTo });
+        const { rerender } = render(<FindReplaceBar {...p} />);
+
+        // Search for something, and let the auto-jump land as it should while open.
+        const input = screen.getByLabelText<HTMLInputElement>("Find text");
+        fireEvent.change(input, { target: { value: "hello" } });
+        await waitFor(() => expect(onJumpTo).toHaveBeenCalled(), { timeout: DEBOUNCE_MS * 20 });
+
+        // Close the bar. The query is deliberately NOT cleared, matching CodeEditor's
+        // onClose, which only flips the flag and refocuses the editor.
+        onJumpTo.mockClear();
+        rerender(<FindReplaceBar {...p} isOpen={false} />);
+
+        // Now type in the document. Every one of these used to re-run the search and
+        // could yank the caret to a stale match.
+        rerender(<FindReplaceBar {...p} isOpen={false} content="Xhello world hello" />);
+        rerender(<FindReplaceBar {...p} isOpen={false} content="XYhello world hello" />);
+        await new Promise((r) => setTimeout(r, DEBOUNCE_MS * 4));
+
+        expect(onJumpTo).not.toHaveBeenCalled();
+    });
+
+    it("still works normally once it is reopened", async () => {
+        const onJumpTo = vi.fn();
+        const p = props({ onJumpTo, isOpen: false });
+        const { rerender } = render(<FindReplaceBar {...p} />);
+
+        rerender(<FindReplaceBar {...p} isOpen={true} />);
+        const input = screen.getByLabelText<HTMLInputElement>("Find text");
+        fireEvent.change(input, { target: { value: "world" } });
+
+        await waitFor(() => expect(onJumpTo).toHaveBeenCalledWith(6, 11), {
+            timeout: DEBOUNCE_MS * 20,
+        });
     });
 });

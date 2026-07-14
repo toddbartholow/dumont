@@ -114,7 +114,16 @@ describe("buildAskMessages", () => {
         expect(msgs[0].role).toBe("system");
         // History is carried through verbatim and stays document-free (token efficiency).
         expect(msgs.some((m) => m.content === "hi")).toBe(true);
-        expect(history.every((h) => !h.content.includes("My Note"))).toBe(true);
+        // Assert on what buildAskMessages RETURNED, not on `history`, which is this
+        // test's own literal declared six lines up. The old assertion read
+        // `history.every(...)`, and since buildAskMessages spreads `...history` and
+        // never mutates it, that assertion was structurally incapable of failing: it
+        // would have stayed green if the function had started stuffing the whole
+        // document into every history turn, which is the exact regression the comment
+        // above says it is here to catch.
+        const carried = msgs.slice(1, -1);
+        expect(carried.map((m) => m.content)).toEqual(["hi", "hello"]);
+        expect(carried.every((m) => !m.content.includes("My Note"))).toBe(true);
 
         const last = msgs[msgs.length - 1];
         expect(last.role).toBe("user");
