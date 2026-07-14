@@ -67,12 +67,21 @@ export function findAll(haystack: string, needle: string, caseSensitive: boolean
 }
 
 /**
- * Length of the match that begins exactly at `idx`. Plain mode is just the
- * needle length; regex mode re-runs the pattern anchored at `idx` and returns
- * the matched length there, or `0` if nothing matches at that position (or the
- * regex is invalid).
+ * Length of the match that begins exactly at `idx`, or `0` if there is no match
+ * there. Regex mode re-runs the pattern anchored at `idx`; plain mode checks that
+ * the needle is genuinely present at that offset.
+ *
+ * That check is the point. Plain mode used to return `needle.length` unconditionally,
+ * without ever looking at `haystack`, so a STALE offset produced a confident non-zero
+ * length rather than the `0` that means "not here". The caller uses the pair to build a
+ * CodeMirror selection, and an offset past the end of a document that has since shrunk
+ * throws "Selection points outside of document" from inside a passive effect, which
+ * unwinds into the error boundary and takes the app down. Regex mode was accidentally
+ * immune, because it re-execs against the current haystack. An offset that no longer
+ * matches must be a no-op, never a crash.
  */
 export function matchLength(haystack: string, idx: number, needle: string, caseSensitive: boolean, regex: boolean): number {
+    if (idx < 0 || idx + needle.length > haystack.length) return 0;
     if (regex) {
         try {
             const re = new RegExp(needle, caseSensitive ? "g" : "gi");
@@ -83,7 +92,9 @@ export function matchLength(haystack: string, idx: number, needle: string, caseS
             return 0;
         }
     }
-    return needle.length;
+    const found = haystack.slice(idx, idx + needle.length);
+    const there = caseSensitive ? found === needle : found.toLowerCase() === needle.toLowerCase();
+    return there ? needle.length : 0;
 }
 
 /**

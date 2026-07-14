@@ -1356,7 +1356,6 @@ mod tests {
         assert_eq!(names, vec!["real.md"]);
     }
 
-    #[test]
     /// `NOTES.MD` is a markdown file. macOS and Windows match file associations
     /// case-insensitively, so the OS hands such a file to Dumont when you double-click
     /// it, and every gate in the app used to say no: it did not open from Finder, and
@@ -1386,6 +1385,7 @@ mod tests {
         assert_eq!(flatten(&results), vec![("SHOUTING.MD", 1, None)]);
     }
 
+    #[test]
     fn backlinks_exclude_self_and_do_not_descend() {
         let dir = TempDir::new();
         // The note itself, linking to itself: not a backlink. Matched on the file

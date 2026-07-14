@@ -38,6 +38,21 @@ export function FindReplaceBar({
             inputRef.current?.focus();
             inputRef.current?.select();
             setShowReplace(initialMode === "replace");
+        } else {
+            // Drop the matches when the bar closes, and this is load-bearing rather
+            // than tidy. This component never unmounts (CodeEditor renders it
+            // unconditionally, and the CodeEditor itself has no `key`, so it survives a
+            // tab switch), so `match` would otherwise persist across a close, a
+            // document edit, and even a change of document. On reopen, the auto-jump
+            // effect below sees a leftover `activeIdx >= 0` and fires immediately,
+            // before the fresh search can run: pressing Ctrl+S then Ctrl+F would scroll
+            // you back to a match you dismissed ten minutes ago. Worse, if the document
+            // has shrunk since (a shorter tab, or you selected all and deleted), the
+            // stale offset is past the end of it and CodeMirror throws
+            // "Selection points outside of document", which unwinds out of a passive
+            // effect and into the error boundary. Clearing here means reopen always
+            // starts from activeIdx === -1 and the first jump comes from a real search.
+            setMatch({ matches: [], activeIdx: -1 });
         }
     }, [isOpen, initialMode]);
 

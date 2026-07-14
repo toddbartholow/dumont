@@ -128,4 +128,107 @@ describe("a closed FindReplaceBar", () => {
             timeout: DEBOUNCE_MS * 20,
         });
     });
+
+    /**
+     * THE invariant. Every jump must target a match that exists in the document as it
+     * is NOW.
+     *
+     * The bar keeps its query across a close (that is deliberate: Ctrl+F remembers what
+     * you last looked for), and the component never unmounts, so the MATCH ARRAY used to
+     * outlive the close too. Guarding the effects on `isOpen` froze that array rather
+     * than clearing it, and `isOpen` in the auto-jump's deps made that effect run the
+     * instant the bar reopened, before the debounced re-search could correct anything.
+     * So reopening jumped to an offset computed against a document that no longer
+     * existed. Re-searching on reopen and jumping to a REAL match is fine, and is what
+     * the app has always done; jumping to a remembered offset is not.
+     */
+    it("only ever jumps to a match that exists in the current document", async () => {
+        const onJumpTo = vi.fn();
+        const p = props({ onJumpTo, content: "hello world hello" });
+        const { rerender } = render(<FindReplaceBar {...p} />);
+
+        const input = screen.getByLabelText<HTMLInputElement>("Find text");
+        fireEvent.change(input, { target: { value: "hello" } });
+        await waitFor(() => expect(onJumpTo).toHaveBeenCalled(), { timeout: DEBOUNCE_MS * 20 });
+
+        rerender(<FindReplaceBar {...p} isOpen={false} />);
+        onJumpTo.mockClear();
+
+        // The user switches to a MUCH shorter document and reopens the bar. The old
+        // offsets (0 and 12) are now past the end of it.
+        const now = "hi";
+        rerender(<FindReplaceBar {...p} isOpen={false} content={now} />);
+        rerender(<FindReplaceBar {...p} isOpen={true} content={now} />);
+        await new Promise((r) => setTimeout(r, DEBOUNCE_MS * 4));
+
+        for (const [start, end] of onJumpTo.mock.calls) {
+            // A selection outside the document is a RangeError out of a passive effect,
+            // which unwinds into the error boundary and takes the app down.
+            expect(start).toBeGreaterThanOrEqual(0);
+            expect(end).toBeLessThanOrEqual(now.length);
+            // And it must be a genuine occurrence, not a coincidence of arithmetic.
+            expect(now.slice(start, end).toLowerCase()).toBe("hello".slice(0, end - start));
+        }
+    });
+
+    /**
+     * Reopening searches from where the CARET is now, not from where the last session
+     * left off.
+     *
+     * This is what the match-clearing on close buys, and it is separate from the crash.
+     * The recompute has a sticky rule: if the match array is unchanged it keeps the
+     * previous `activeIdx`. So with a surviving match array, reopening the bar in an
+     * unedited document re-selects the match the user had walked to before, and yanks
+     * the view back to it, however far they have since scrolled. Clearing on close means
+     * `activeIdx` restarts at -1 and the first match at or after the caret wins, which
+     * is what "find" has always meant.
+     */
+    it("finds from the caret on reopen, not from the last session's active match", async () => {
+        const onJumpTo = vi.fn();
+        // Caret sits past the first "hello" (offset 0), so the search starts at the second.
+        const p = props({ onJumpTo, content: "hello world hello", selectionStart: 12 });
+        const { rerender } = render(<FindReplaceBar {...p} />);
+
+        const input = screen.getByLabelText<HTMLInputElement>("Find text");
+        fireEvent.change(input, { target: { value: "hello" } });
+        await waitFor(() => expect(onJumpTo).toHaveBeenCalledWith(12, 17), {
+            timeout: DEBOUNCE_MS * 20,
+        });
+
+        rerender(<FindReplaceBar {...p} isOpen={false} />);
+        onJumpTo.mockClear();
+
+        // The user scrolls back to the top and puts the caret there, then reopens.
+        rerender(<FindReplaceBar {...p} isOpen={false} selectionStart={0} />);
+        rerender(<FindReplaceBar {...p} isOpen={true} selectionStart={0} />);
+
+        // The FIRST match, because that is the one at or after the caret. Not (12, 17),
+        // which is where the previous session happened to stop.
+        await waitFor(() => expect(onJumpTo).toHaveBeenCalledWith(0, 5), {
+            timeout: DEBOUNCE_MS * 20,
+        });
+    });
+
+    /** The document still holds the query: reopening finds it again, at its real offset. */
+    it("re-searches the current document on reopen rather than trusting the old result", async () => {
+        const onJumpTo = vi.fn();
+        const p = props({ onJumpTo, content: "hello world hello" });
+        const { rerender } = render(<FindReplaceBar {...p} />);
+
+        const input = screen.getByLabelText<HTMLInputElement>("Find text");
+        fireEvent.change(input, { target: { value: "hello" } });
+        await waitFor(() => expect(onJumpTo).toHaveBeenCalled(), { timeout: DEBOUNCE_MS * 20 });
+
+        rerender(<FindReplaceBar {...p} isOpen={false} />);
+        onJumpTo.mockClear();
+
+        // Six characters are inserted at the front, so every match moves by six.
+        const shifted = "XXXXXX" + "hello world hello";
+        rerender(<FindReplaceBar {...p} isOpen={false} content={shifted} />);
+        rerender(<FindReplaceBar {...p} isOpen={true} content={shifted} />);
+
+        await waitFor(() => expect(onJumpTo).toHaveBeenCalledWith(6, 11), {
+            timeout: DEBOUNCE_MS * 20,
+        });
+    });
 });

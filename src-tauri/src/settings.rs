@@ -51,30 +51,41 @@ impl SettingsState {
     /// Comparing content cannot make either mistake. If the bytes differ from what
     /// we wrote, someone else wrote them, however long ago that was.
     ///
-    /// It TAKES the remembered text rather than peeking at it, and that is the whole
-    /// point: an echo happens exactly once, so the memory must be spent when it is
-    /// used. Peeking left `last_written` set forever, which quietly changed the
-    /// question from "is this the echo of our last write?" to "is this any text this
-    /// app has EVER written?", and those are not the same question:
+    /// The memory is cleared on a MISMATCH, never on a match, and which of those two
+    /// it is decides whether this function is correct.
     ///
-    ///   1. The app writes v1 when the user ticks a box. The watcher sees v1 and
-    ///      suppresses it. Correct, and the memory is now spent.
-    ///   2. The user opens settings.json in vim, adds a line, saves. The watcher sees
-    ///      v2, which is not v1, emits, and the app reloads. Correct.
-    ///   3. The user presses `u` and saves again. The file is byte-identical to v1.
-    ///      Under the old code that still matched, so the undo was swallowed: the app
-    ///      went on believing v2, and the next click wrote v2 back over the file,
-    ///      silently reverting an edit the user had made by hand.
+    /// Peeking and never clearing was wrong: it quietly turned the question from "is
+    /// this the echo of our last write?" into "is this any text this app has EVER
+    /// written?". Write v1; the user edits the file by hand to v2; the user hits undo
+    /// and saves, so the file is byte-identical to v1 again. That undo is a real
+    /// external edit, and it matched the still-remembered v1, so it was swallowed: the
+    /// app went on believing v2 and wrote v2 back over the file at the next click.
     ///
-    /// Taking it costs at most one redundant reload, in the case where a single write
-    /// somehow arrives as two debounced batches. A redundant reload is invisible. A
-    /// swallowed edit is the bug this function exists to prevent.
+    /// TAKING the memory on a match is also wrong, and it is the more tempting mistake,
+    /// because "an echo happens once" sounds obviously true. It is not. One settings
+    /// write produces one debounced batch, but TWO writes inside the 250 ms window
+    /// produce two batches, and by the time either is delivered both renames have
+    /// landed, so both batches read the SAME final bytes. Taking the memory on the
+    /// first would report the second as an external edit. Two toggles clicked in quick
+    /// succession is not exotic; SettingsProvider's write queue exists precisely
+    /// because it is the normal case. And the reload it would provoke is not free:
+    /// `reload()` is the one write path not chained onto that queue, so a `set()`
+    /// racing it can resync memory to the pre-edit text and then write that back.
+    ///
+    /// Clearing on a mismatch gets both. A burst of our own writes echoes as many times
+    /// as it likes and every echo matches the one text we last wrote, so none of them
+    /// reloads. The moment the bytes differ, someone else owns the file: we say so, and
+    /// we forget what we wrote, so a later undo back to our text is correctly seen as
+    /// theirs rather than as ours.
     fn is_echo_of_our_own_write(&self, on_disk: &str) -> bool {
         let mut last = self.last_written.lock().unwrap();
         if last.as_deref() == Some(on_disk) {
-            *last = None;
+            // Still the text we put there. A burst can echo it more than once.
             true
         } else {
+            // Someone else wrote this file. Forget ours, or their next undo back to it
+            // would look like our echo and be swallowed.
+            *last = None;
             false
         }
     }
@@ -273,19 +284,35 @@ mod tests {
         );
     }
 
-    /// A second event carrying our own text, with no write in between, is also
-    /// external. It is the same rule as the test above stated at its narrowest, and it
-    /// is what stops the memory from being a permanent blindfold.
+    /// A burst of our own writes must not reload the app.
+    ///
+    /// One write is one debounced batch, but two writes inside the 250 ms window are
+    /// TWO batches, and both are delivered after both renames have landed, so both read
+    /// the same final bytes. An implementation that spends the memory on the first
+    /// match reports the second as an external edit and reloads. Two settings toggles
+    /// in quick succession is the ordinary case, not an exotic one, which is why
+    /// SettingsProvider has a write queue at all.
+    ///
+    /// This is the test that rules out "take the memory on a match", which is the
+    /// tempting fix for the undo bug above and trades it for this one.
     #[test]
-    fn only_the_first_echo_of_a_write_is_suppressed() {
+    fn a_burst_of_our_own_writes_echoes_more_than_once_and_reloads_none_of_them() {
         let state = SettingsState::default();
-        state.remember_our_write(OURS);
 
-        assert!(state.is_echo_of_our_own_write(OURS), "the echo");
-        assert!(
-            !state.is_echo_of_our_own_write(OURS),
-            "a SECOND event with the same bytes is someone else writing it back"
-        );
+        // Six toggles inside the debounce window. The last one wins on disk.
+        for i in 0..6 {
+            state.remember_our_write(&format!("{{\n  \"n\": {i}\n}}\n"));
+        }
+        let on_disk = "{\n  \"n\": 5\n}\n";
+
+        // Every batch the debouncer delivers reads those same final bytes, and every
+        // one of them is our own echo.
+        for attempt in 1..=5 {
+            assert!(
+                state.is_echo_of_our_own_write(on_disk),
+                "batch {attempt} carries the bytes we wrote; reloading here is spurious"
+            );
+        }
     }
 
     /// The bug the time window could not avoid.
