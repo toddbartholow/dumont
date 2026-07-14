@@ -76,6 +76,14 @@ export function BacklinksPanel({
 
     const loadBacklinks = useCallback(async () => {
         if (!directory || !noteName) {
+            // Bump the id even though there is nothing to fetch. This branch is a
+            // real state change (the document has no path, so it can have no
+            // backlinks) and it has to SUPERSEDE any scan still in flight. Without
+            // the bump, switching from a note in a large folder to an unsaved
+            // Untitled buffer lets the old scan land afterwards, and the panel fills
+            // with the previous document's mentions above a file they say nothing
+            // about, with rows that navigate somewhere unrelated.
+            ++reqIdRef.current;
             setResults([]);
             setIsLoading(false);
             setError(null);
@@ -101,16 +109,23 @@ export function BacklinksPanel({
         }
     }, [directory, noteName]);
 
-    // Debounced scan. Runs on open, on a file switch, and after a save (which is
-    // what refreshKey moves). The debounce matters because switching tabs with
-    // Ctrl+Tab held down would otherwise fire one directory walk per tab.
+    // Debounced scan. Runs on open, on a file switch, and after a save of some OTHER
+    // file (which is what refreshKey moves). The debounce matters because switching
+    // tabs with Ctrl+Tab held down would otherwise fire one directory walk per tab.
+    //
+    // The loading flag is raised HERE, before the timer, not inside loadBacklinks.
+    // Raising it there leaves the panel rendering its empty state for the debounce
+    // window, so opening the panel on a note with a dozen backlinks flashes "No notes
+    // link here yet." first. That is not a flicker, it is a false statement about the
+    // user's notes, and it is the one the panel exists to answer.
     useEffect(() => {
         if (!isOpen) return;
+        if (directory && noteName) setIsLoading(true);
         const handle = window.setTimeout(() => {
             void loadBacklinks();
         }, 150);
         return () => window.clearTimeout(handle);
-    }, [isOpen, loadBacklinks, refreshKey]);
+    }, [isOpen, directory, noteName, loadBacklinks, refreshKey]);
 
     // Refresh when the window regains focus: another app (or another Dumont
     // window) may have added a link to this note while the panel sat open.

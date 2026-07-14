@@ -266,8 +266,17 @@ pub fn snapshot_in(
         // rule the whole feature turns on. Checked before the content read below,
         // so the hot path (autosave, firing every 1.5 s while the user types)
         // opens no snapshot file and performs no fsync.
-        let age_ms = now.saturating_sub(newest.timestamp);
-        if age_ms < min_interval_secs.saturating_mul(1000) {
+        //
+        // The `newest.timestamp <= now` guard is what stops a head stamped in the
+        // FUTURE from disabling history forever. A saturating subtraction would
+        // call such a head zero milliseconds old, which is inside every non-zero
+        // interval, so every subsequent save would coalesce away and the user
+        // would never be told. Clocks do run ahead: a dead CMOS battery, a resumed
+        // VM snapshot, a dual-boot RTC disagreement. Treating a future head as
+        // outside the window lets the next save append and re-anchor the interval.
+        if newest.timestamp <= now
+            && now - newest.timestamp < min_interval_secs.saturating_mul(1000)
+        {
             return Ok(None);
         }
 
@@ -285,23 +294,34 @@ pub fn snapshot_in(
     let id = unique_id(&dir, now);
     // Content first, then the index. The reverse order can leave the index
     // promising a snapshot that does not exist; this order can at worst leak one
-    // unreferenced .md after a crash, which `rebuild_from_dir` would adopt anyway.
+    // unreferenced .md, which costs disk and nothing else.
     write_atomic(&dir, &format!("{id}.md"), content.as_bytes())?;
 
     let created = SnapshotMeta { id, timestamp: now, bytes: content.len() as u64 };
     meta.snapshots.push(created.clone());
 
-    // Prune the oldest until we are back under the cap, deleting the content with
-    // the entry. A `.max(1)` because the cap arrives from the frontend and a zero
-    // would otherwise prune the snapshot we just took, returning `Some` for a file
-    // that no longer exists.
+    // Drop the oldest entries until we are back under the cap. A `.max(1)` because
+    // the cap arrives from the frontend and a zero would otherwise prune the
+    // snapshot we just took, returning `Some` for a file that no longer exists.
     let cap = max_snapshots.max(1);
+    let mut evicted = Vec::new();
     while meta.snapshots.len() > cap {
-        let dropped = meta.snapshots.remove(0);
+        evicted.push(meta.snapshots.remove(0));
+    }
+
+    // COMMIT THE INDEX BEFORE RECLAIMING THE CONTENT, never the other way round.
+    // Deleting an evicted `.md` first would destroy content that the index still
+    // on disk continues to promise, and `write_meta` is exactly the step that can
+    // fail: a full disk (the user about to need this feature most), or a scanner
+    // holding meta.json open on Windows. The old index survives such a failure, so
+    // it would still list a snapshot whose text we had already erased, and the
+    // frontend swallows the error, so nobody would be told. Committing first means
+    // the worst case is a leaked file rather than a lost version.
+    write_meta(&dir, &meta)?;
+    for dropped in evicted {
         let _ = std::fs::remove_file(dir.join(format!("{}.md", dropped.id)));
     }
 
-    write_meta(&dir, &meta)?;
     Ok(Some(created))
 }
 
@@ -338,13 +358,22 @@ fn data_root(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| format!("no data directory: {e}"))
 }
 
+// Every command below is `#[tauri::command(async)]`, and the `(async)` is not
+// decoration. A plain `#[tauri::command]` on a NON-async fn is dispatched by
+// tauri-macros straight onto the IPC/main thread, and these functions do blocking
+// file I/O with `sync_all()` in it, which is a full durability barrier: tens to
+// hundreds of milliseconds on a busy, network-mounted or failing disk. That is the
+// window frozen, on the typing hot path, because autosave fires 1.5 s after every
+// pause. `(async)` moves a sync fn onto the blocking threadpool instead, which is
+// what `find_backlinks` achieves the long way round with `spawn_blocking`.
+
 /// Record a save.
 ///
 /// The two limits are PARAMETERS, not something this module looks up. The frontend
 /// owns settings.json: it parses it, coerces it and knows what the user's values
 /// mean. Rust reading settings.json to find `files.historyLimit` would be a second
 /// implementation of the schema, and the two would drift.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn snapshot_file(
     app: AppHandle,
     path: String,
@@ -356,19 +385,19 @@ pub fn snapshot_file(
     snapshot_in(&root, &path, &content, max_snapshots, min_interval_secs, now_ms())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_snapshots(app: AppHandle, path: String) -> Result<Vec<SnapshotMeta>, String> {
     let root = data_root(&app)?;
     Ok(list_in(&root, &path))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_snapshot(app: AppHandle, path: String, id: String) -> Result<String, String> {
     let root = data_root(&app)?;
     read_in(&root, &path, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clear_history(app: AppHandle, path: String) -> Result<(), String> {
     let root = data_root(&app)?;
     clear_in(&root, &path)
@@ -545,6 +574,32 @@ mod tests {
         assert_eq!(read_in(root, DOC, &all[0].id).unwrap(), "v2", "newest first");
     }
 
+    /// A head stamped in the FUTURE must not switch history off for good. Clocks do
+    /// run ahead (a dead CMOS battery, a resumed VM image, a dual-boot RTC
+    /// disagreement), and a saturating subtraction would report such a head as zero
+    /// milliseconds old, which is inside every non-zero interval. Every later save
+    /// would then coalesce away, silently, with no way for the user to notice.
+    #[test]
+    fn a_head_stamped_in_the_future_does_not_disable_history_forever() {
+        let tmp = TempDir::new();
+        let root = tmp.path();
+
+        // The clock is a day fast; a snapshot is taken. Then NTP corrects it.
+        let skewed = T0 + 24 * 60 * 60 * 1000;
+        snapshot_in(root, DOC, "written while the clock was wrong", 50, INTERVAL, skewed)
+            .expect("snapshot")
+            .expect("the first save always records");
+
+        let recorded = snapshot_in(root, DOC, "written after the clock was fixed", 50, INTERVAL, T0)
+            .expect("snapshot");
+
+        assert!(
+            recorded.is_some(),
+            "a save under the corrected clock must still record, or history is dead for this file"
+        );
+        assert_eq!(list_in(root, DOC).len(), 2);
+    }
+
     #[test]
     fn pruning_drops_the_oldest_and_deletes_its_content() {
         let tmp = TempDir::new();
@@ -571,6 +626,35 @@ mod tests {
             );
         }
         assert!(dir.join(format!("{}.md", minted[4].id)).is_file());
+    }
+
+    /// The index must never promise a snapshot whose text has already been erased.
+    /// Pruning deletes content, and the `write_meta` that retires those entries is
+    /// the step that can fail (a full disk, a scanner holding the file open). If the
+    /// content went first and the commit then failed, the surviving index would
+    /// still list a version that could no longer be read back, and the frontend
+    /// swallows the error, so nobody would be told. Every id the index offers must
+    /// resolve to a file.
+    #[test]
+    fn every_listed_snapshot_can_actually_be_read_back_after_pruning() {
+        let tmp = TempDir::new();
+        let root = tmp.path();
+
+        for i in 0..8u64 {
+            snapshot_in(root, DOC, &format!("v{i}"), 3, INTERVAL, T0 + i * 61_000)
+                .expect("snapshot")
+                .expect("outside the interval");
+        }
+
+        let listed = list_in(root, DOC);
+        assert_eq!(listed.len(), 3);
+        for s in &listed {
+            assert!(
+                read_in(root, DOC, &s.id).is_ok(),
+                "the index offers {}, so its content must exist",
+                s.id
+            );
+        }
     }
 
     #[test]

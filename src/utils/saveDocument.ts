@@ -25,9 +25,21 @@ import { recordSnapshot } from "./history";
  * raises a toast. The document is what the user cares about. History is a service
  * to it, and a service that can take the thing it serves down with it is worse than
  * no service at all.
+ *
+ * `awaitSnapshot` is the one exception, for the save-and-close-WINDOW path. There,
+ * the very next statement tears the process down, and an un-awaited snapshot is
+ * simply lost: the final version of a file, the one saved on the way out through the
+ * unsaved-changes dialog, would be the one version reliably missing from its own
+ * history. Nothing is racing the user for latency at that point, because the app is
+ * quitting, so it is worth the round trip. It still cannot fail the save.
  */
-export async function saveDocument(path: string, content: string): Promise<number> {
+export async function saveDocument(
+    path: string,
+    content: string,
+    awaitSnapshot = false
+): Promise<number> {
     const mtime = await invoke<number>("save_file", { path, content });
-    recordSnapshot(path, content);
+    const snapshot = recordSnapshot(path, content);
+    if (awaitSnapshot) await snapshot;
     return mtime;
 }

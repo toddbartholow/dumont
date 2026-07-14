@@ -272,9 +272,12 @@ function AppContent() {
 
   // The AI panel is on the RIGHT and coexists with any of the above.
   const [showAIPanel, setShowAIPanel] = useState(false);
-  // Bumped after every successful save (manual, Save As, autosave). The backlinks
-  // panel re-runs its scan when it changes: a save is the moment a folder's links
-  // can differ from what the panel is currently showing.
+  // Bumped when some OTHER document lands on disk, which is the only thing that can
+  // change the open document's backlinks. Backlinks are links FROM other files TO
+  // this one, so saving the file you are looking at cannot alter them, and bumping
+  // on its autosave would make the panel re-walk the entire folder every 1.5 s while
+  // you type, to render the identical list straight back. Save As needs no bump
+  // either: it changes the path, which re-keys the panel's scan on its own.
   const [savedTick, setSavedTick] = useState(0);
   const bumpSaved = useCallback(() => setSavedTick((n) => n + 1), []);
   // Proposed document from Agent mode, shown as an inline diff for accept/reject.
@@ -762,7 +765,12 @@ function AppContent() {
         path = selected;
       }
       try {
-        await saveDocument(path, t.content);
+        // Await the snapshot too, unlike every other save. `forceCloseWindow()` below
+        // destroys the window, and a fire-and-forget snapshot still in flight when the
+        // process dies is simply lost. That would make the version saved on the way
+        // out, the last one the user ever wrote, the one version reliably absent from
+        // its own history. Nothing is racing us for latency here; the app is quitting.
+        await saveDocument(path, t.content, true);
       } catch (err) {
         const msg = errMessage(err);
         showToast(msg || `Failed to save ${t.fileName}`, "error");
@@ -802,8 +810,7 @@ function AppContent() {
   const handleAutosaved = useCallback((mtime: number, saved: string) => {
     knownMtimeRef.current = mtime;
     setOriginalContent(saved);
-    bumpSaved();
-  }, [bumpSaved]);
+  }, []);
   const handleAutosaveError = useCallback((msg: string) => showToast(msg, "error"), [showToast]);
   useAutosave({
     enabled: autoSaveEnabled,
@@ -1027,9 +1034,14 @@ function AppContent() {
       showToast(msg || "Failed to save file", "error");
       return; // keep the tab open on a failed save
     }
+    // The tab we just wrote is usually NOT the one on screen, and it may be the file
+    // that links here: close a tab holding an unsaved `[[Foo]]` while Foo.md is open
+    // and the mention only now exists on disk. Nothing else would tell the panel, as
+    // the window never lost focus.
+    bumpSaved();
     setCloseTabPrompt(null);
     finalizeCloseTab(prompt.id);
-  }, [closeTabPrompt, getTabSaveData, showToast, finalizeCloseTab]);
+  }, [closeTabPrompt, getTabSaveData, showToast, finalizeCloseTab, bumpSaved]);
 
   const handleDiscardCloseTab = useCallback(() => {
     const prompt = closeTabPrompt;
@@ -1286,14 +1298,13 @@ function AppContent() {
           knownMtime: knownMtimeRef.current,
         } : t)));
       }
-      bumpSaved();
       showToast("File saved", "success");
     } catch (err) {
       console.error("Failed to save file:", err);
       const msg = errMessage(err);
       showToast(msg || "Failed to save file", "error");
     }
-  }, [content, fileName, showToast, commitTabs, bumpSaved]);
+  }, [content, fileName, showToast, commitTabs]);
 
   // Save file (Save As if no path yet)
   const handleSaveFile = useCallback(async () => {
@@ -1304,7 +1315,6 @@ function AppContent() {
     try {
       knownMtimeRef.current = await saveDocument(filePath, content);
       setOriginalContent(content);
-      bumpSaved();
       showToast("File saved", "success");
     } catch (err) {
       console.error("Failed to save file:", err);

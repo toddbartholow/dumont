@@ -52,19 +52,24 @@ export function getHistoryConfig(): HistoryConfig {
 }
 
 /**
- * Record a save, if history is on. Never throws, never blocks the caller.
+ * Record a save, if history is on. Never throws.
  *
  * A snapshot is a nicety; the save is the thing the user asked for. If the store
  * is unwritable (a full disk, a locked data directory, a sandbox that never gave
  * us one) the right outcome is that saving keeps working and history quietly does
  * not, NOT a toast on every keystroke telling the user about a directory they have
  * never heard of.
+ *
+ * The returned promise is here to be IGNORED by almost every caller: that is what
+ * makes the snapshot fire-and-forget, and it already resolves rather than rejects on
+ * failure. It is returned only so the one caller that is about to destroy the window
+ * can wait for the write to land before the process goes away. See `saveDocument`.
  */
-export function recordSnapshot(path: string, content: string): void {
+export function recordSnapshot(path: string, content: string): Promise<void> {
     const { enabled, limit, intervalSecs } = config;
-    if (!enabled) return;
+    if (!enabled) return Promise.resolve();
 
-    void invoke<SnapshotMeta | null>("snapshot_file", {
+    return invoke<SnapshotMeta | null>("snapshot_file", {
         path,
         content,
         maxSnapshots: limit,

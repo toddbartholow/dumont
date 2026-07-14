@@ -53,20 +53,35 @@ export function HistoryPanel({
         return () => window.clearInterval(id);
     }, [isOpen]);
 
+    // Monotonic request id. `list_snapshots` is dispatched on a threadpool, so two
+    // in-flight listings CAN land out of order: Ctrl+Tab from a file with a big
+    // store to one with a small one and the slow first answer arrives last. What
+    // makes that worse than a wrong-looking list is the actions attached to it.
+    // Clicking a row would call readSnapshot(currentFile, <other file's id>), and
+    // "Clear history for this file" would wipe the history of the document now open
+    // while the user is looking at a different document's snapshots.
+    const reqIdRef = useRef(0);
+
     const refresh = useCallback(async () => {
         if (!filePath || !enabled) {
+            ++reqIdRef.current;
             setSnapshots([]);
+            setLoading(false);
             return;
         }
+        const id = ++reqIdRef.current;
         setLoading(true);
         try {
-            setSnapshots(await listSnapshots(filePath));
+            const found = await listSnapshots(filePath);
+            if (reqIdRef.current !== id) return;
+            setSnapshots(found);
         } catch {
             // An unreadable store is not worth a toast on a panel the user just
             // opened; the empty state says there is nothing here, which is true.
+            if (reqIdRef.current !== id) return;
             setSnapshots([]);
         } finally {
-            setLoading(false);
+            if (reqIdRef.current === id) setLoading(false);
         }
     }, [filePath, enabled]);
 

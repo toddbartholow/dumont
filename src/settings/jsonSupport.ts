@@ -216,6 +216,9 @@ function valueProblem(def: SettingDef, node: Node): string | null {
             const lo = def.min ?? -Infinity;
             const hi = def.max ?? Infinity;
             if (v < lo || v > hi) return `"${def.key}" must be between ${lo} and ${hi}. It will be clamped.`;
+            if (def.integer && !Number.isInteger(v)) {
+                return `"${def.key}" must be a whole number. It will be rounded to ${Math.round(v)}.`;
+            }
             return null;
         }
         case "enum": {

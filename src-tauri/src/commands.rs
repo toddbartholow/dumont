@@ -584,12 +584,13 @@ fn scan_backlinks(dir: PathBuf, note_name: &str) -> Vec<BacklinkResult> {
             break;
         }
         let path = entry.path();
-        let file_type = match entry.file_type() {
-            Ok(t) => t,
-            Err(_) => continue,
-        };
-        // Subdirectories are not descended into. See the doc comment above.
-        if !file_type.is_file() {
+        // `path.is_file()` FOLLOWS symlinks; `entry.file_type()` does not, and would
+        // drop a symlinked note. `list_directory_files` follows them, so the file
+        // shows in the explorer, opens, and its wikilinks resolve; a scan that
+        // skipped it would leave that note's mentions missing from the panel with no
+        // hint why. Directories are excluded by the same call: this scan is one
+        // level and never recurses (see the doc comment above).
+        if !path.is_file() {
             continue;
         }
         let file_name = match path.file_name().and_then(|n| n.to_str()) {
@@ -702,10 +703,17 @@ fn wikilinks_in_line(line: &str) -> Vec<(&str, Option<&str>)> {
             None => break, // unterminated: nothing further on this line can close
         };
         let inner = &after[..end];
-        rest = &after[end + 2..];
         if inner.contains('[') || inner.contains(']') {
+            // Disqualified, so rescan from just past THIS `[[` rather than from
+            // past the `]]` we happened to pair it with: that closer may well
+            // belong to a real link further along the line. `Type [[ to link, as
+            // in [[Foo]].` pairs the stray opener with the genuine link's closer,
+            // and skipping to after it would swallow `[[Foo]]` whole. `after` is
+            // always two bytes shorter than `rest`, so the loop still advances.
+            rest = after;
             continue;
         }
+        rest = &after[end + 2..];
         match inner.split_once('|') {
             Some((t, a)) => out.push((t, Some(a))),
             None => out.push((inner, None)),
@@ -1266,6 +1274,38 @@ mod tests {
             flatten(&results),
             vec![("many.md", 1, None), ("many.md", 1, Some("second"))]
         );
+    }
+
+    /// A stray `[[` earlier on the line must not swallow the real link after it.
+    /// The scanner pairs the stray opener with the genuine link's `]]`, and the
+    /// candidate it forms is disqualified for containing a `[`. If it then resumed
+    /// past that `]]` it would step over `[[Foo]]` entirely, and a note documenting
+    /// the linking syntax is exactly the sort of note that also uses it.
+    #[test]
+    fn backlinks_survive_a_stray_opener_earlier_on_the_line() {
+        let dir = TempDir::new();
+        dir.write("syntax.md", "Type [[ to start a link, for example [[Foo]].");
+
+        let results = scan_backlinks(dir.path(), "Foo");
+
+        assert_eq!(flatten(&results), vec![("syntax.md", 1, None)]);
+    }
+
+    /// `list_directory_files` follows symlinks, so a symlinked note is listed, opens,
+    /// and its wikilinks resolve. The backlink scan has to follow them too, or that
+    /// note's mentions go missing with no hint why.
+    #[cfg(unix)]
+    #[test]
+    fn backlinks_follow_symlinked_notes() {
+        let dir = TempDir::new();
+        let outside = TempDir::new();
+        outside.write("Shared.md", "A link to [[Foo]] from outside the folder.");
+        std::os::unix::fs::symlink(outside.path().join("Shared.md"), dir.path().join("Shared.md"))
+            .expect("symlink");
+
+        let results = scan_backlinks(dir.path(), "Foo");
+
+        assert_eq!(flatten(&results), vec![("Shared.md", 1, None)]);
     }
 
     #[test]

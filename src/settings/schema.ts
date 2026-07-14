@@ -57,6 +57,18 @@ export interface SettingDef<T extends SettingValue = SettingValue> {
     /** For "number": the inclusive bounds. */
     min?: number;
     max?: number;
+    /**
+     * For "number": whole numbers only, so `coerce` rounds.
+     *
+     * Set it on any value that is handed to Rust as an integer parameter. serde
+     * rejects a float for a `usize` or a `u64`, and it does so while deserializing
+     * the command's arguments, which means the command never runs and the failure
+     * arrives as a rejected promise rather than anything the code can spot. A
+     * best-effort `.catch()` on the caller then makes it invisible. Rounding here
+     * is what stops a plausible `0.5` in the JSON editor from quietly disabling a
+     * whole feature.
+     */
+    integer?: boolean;
 }
 
 export const SETTINGS: readonly SettingDef[] = [
@@ -175,6 +187,8 @@ export const SETTINGS: readonly SettingDef[] = [
         default: 50,
         min: 5,
         max: 500,
+        // Crosses IPC into a Rust `usize`. See `integer` on SettingDef.
+        integer: true,
         description: "How many snapshots to keep per file. The oldest are dropped past this.",
     },
     {
@@ -184,6 +198,8 @@ export const SETTINGS: readonly SettingDef[] = [
         default: 60,
         min: 0,
         max: 3600,
+        // Crosses IPC into a Rust `u64`. See `integer` on SettingDef.
+        integer: true,
         // The number that stops autosave from shredding the history. See
         // src-tauri/src/history.rs: a save inside this window is not recorded at
         // all, so the snapshot rate is bounded no matter how often the file is
@@ -265,7 +281,17 @@ export function coerce(def: SettingDef, raw: unknown): SettingValue {
             if (typeof raw !== "number" || !Number.isFinite(raw)) return def.default;
             const lo = def.min ?? -Infinity;
             const hi = def.max ?? Infinity;
-            return Math.min(hi, Math.max(lo, raw));
+            const clamped = Math.min(hi, Math.max(lo, raw));
+            // An `integer` setting is rounded, and that is a correctness rule rather
+            // than tidiness. These values cross the IPC boundary into Rust integer
+            // parameters (`usize`, `u64`), and serde REJECTS a float for an integer
+            // type: the command fails while deserializing its arguments, before any
+            // of our code runs. `files.historyInterval: 0.5` is a plausible thing to
+            // type into the JSON editor, it is inside the 0-3600 bounds so the linter
+            // says nothing, and the failure it causes is swallowed by a best-effort
+            // catch. The result is version history that is switched on, reports no
+            // error, and silently never records anything again.
+            return def.integer ? Math.round(clamped) : clamped;
         }
         case "enum": {
             if (typeof raw !== "string") return def.default;
