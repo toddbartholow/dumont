@@ -68,7 +68,15 @@ describe("HistoryPanel", () => {
     await waitFor(() => expect(screen.getByText("30 minutes ago")).toBeInTheDocument());
     fireEvent.click(row("30 minutes ago"));
 
-    await waitFor(() => expect(onPreview).toHaveBeenCalledWith("content of snapshot 2"));
+    // The label names WHICH version is on offer. The merge view it drives is shared
+    // with Agent mode, whose banner reads "AI suggested changes"; letting that stand
+    // over a restore would credit an AI with the user's own earlier draft.
+    await waitFor(() =>
+      expect(onPreview).toHaveBeenCalledWith(
+        "content of snapshot 2",
+        "Snapshot from 30 minutes ago"
+      )
+    );
     // Nothing was written. Performing the restore is the diff view's job, and the
     // user's: they accept the chunks they want and press Ctrl+S.
     expect(mockInvoke).not.toHaveBeenCalledWith("save_file", expect.anything());

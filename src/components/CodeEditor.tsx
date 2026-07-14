@@ -71,6 +71,13 @@ interface CodeEditorProps {
     /** When non-null, show this proposed document as an inline diff (CodeMirror
      *  merge view) for the user to accept/reject. Null = no review in progress. */
     reviewDoc?: string | null;
+    /**
+     * What the review banner calls this proposal. The merge view serves both Agent
+     * mode and a version-history restore, and the restore is the user's own earlier
+     * draft, so a hard-coded "AI suggested changes" would be a false claim about
+     * where the text came from.
+     */
+    reviewLabel?: string;
     /** Called when the user finishes a review: the final document (accept) or
      *  null (rejected everything — keep the original). */
     onReviewResolve?: (finalDoc: string | null) => void;
@@ -187,6 +194,7 @@ function CodeEditorImpl({
     minimap = false,
     aiConfig,
     reviewDoc,
+    reviewLabel = "AI suggested changes",
     onReviewResolve,
     docSwapId,
 }: CodeEditorProps) {
@@ -898,7 +906,7 @@ function CodeEditorImpl({
             {reviewActive && (
                 <div className="flex items-center gap-2 px-3 h-9 shrink-0 bg-[var(--bg-secondary)] border-b border-[var(--accent)] text-xs no-select">
                     <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse"></span>
-                    <span className="text-[var(--text-primary)] font-medium">AI suggested changes</span>
+                    <span className="text-[var(--text-primary)] font-medium">{reviewLabel}</span>
                     <span className="text-[var(--text-muted)] hidden sm:inline">accept or reject each below, or all at once:</span>
                     <div className="ml-auto flex items-center gap-1.5">
                         <button onClick={rejectAllChanges} className="px-2.5 py-1 rounded-[var(--radius-sm)] font-medium text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors">Reject all</button>

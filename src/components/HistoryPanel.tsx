@@ -21,7 +21,8 @@ interface HistoryPanelProps {
     /** Turn files.history on from the panel's disabled state. */
     onEnable: () => void;
     /** Show a snapshot as a proposed change, diffed against the live document. */
-    onPreview: (text: string) => void;
+    /** Show this snapshot as a proposed change, labelled with which version it is. */
+    onPreview: (text: string, label: string) => void;
     onError: (message: string) => void;
     onClose: () => void;
 }
@@ -134,7 +135,10 @@ export function HistoryPanel({
             try {
                 const text = await readSnapshot(filePath, snapshot.id);
                 setSelectedId(snapshot.id);
-                onPreview(text);
+                // Name the version in the review banner. The banner is shared with
+                // Agent mode, where it reads "AI suggested changes", and leaving that
+                // in place would credit an AI with the user's own older draft.
+                onPreview(text, `Snapshot from ${formatSnapshotTime(snapshot.timestamp, Date.now())}`);
             } catch {
                 onError("Could not read that snapshot");
             }

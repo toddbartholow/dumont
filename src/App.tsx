@@ -142,6 +142,21 @@ const AI_SHORTCUT = IS_MAC ? "⌘J" : "Alt+J";
 // padding-right when it's open so content reflows beside it (not under it).
 const AI_PANEL_WIDTH = 400;
 
+// Width of whichever left panel is open, and the same reservation on the other
+// side. Keep it in step with the `w-72` on the asides in FileExplorer,
+// TableOfContents, BacklinksPanel and HistoryPanel; all four are 18rem.
+//
+// The left side went without this for a long time and looked fine, because reader
+// mode centers its column inside margins wide enough to hide the overlap. It stops
+// looking fine the moment anything is flush left: restoring a snapshot drops the
+// editor into split mode, and the merge view's diff gutter and the opening words of
+// every changed line end up underneath the panel.
+const LEFT_PANEL_WIDTH = 288;
+
+// What the review banner says when Agent mode is the one proposing the change. A
+// version-history restore drives the same merge view and supplies its own label.
+const AI_REVIEW_LABEL = "AI suggested changes";
+
 // The launch-file resolution must run exactly once per webview load. React
 // StrictMode double-invokes effects in dev: without this guard the second run
 // would find the CLI file already consumed (the backend take()s it) and start
@@ -282,6 +297,12 @@ function AppContent() {
   const bumpSaved = useCallback(() => setSavedTick((n) => n + 1), []);
   // Proposed document from Agent mode, shown as an inline diff for accept/reject.
   const [proposedDoc, setProposedDoc] = useState<string | null>(null);
+  // What the review banner calls the proposal. The merge view is shared between
+  // Agent mode and a version-history restore, and they are not the same claim: a
+  // restore is the user's own older draft, and announcing it as "AI suggested
+  // changes" would credit an AI with the writing and misdescribe what accepting a
+  // chunk actually does.
+  const [reviewLabel, setReviewLabel] = useState(AI_REVIEW_LABEL);
 
   // Preview scroll position
   const [previewLine, setPreviewLine] = useState(1);
@@ -1378,6 +1399,7 @@ function AppContent() {
   // Ensure the editor (where the diff renders) is visible.
   const handleProposeEdit = useCallback((doc: string) => {
     setProposedDoc(doc);
+    setReviewLabel(AI_REVIEW_LABEL);
     setMode((m) => (m === "preview" ? "split" : m));
   }, []);
 
@@ -1401,8 +1423,9 @@ function AppContent() {
   // would be the single irreversible act in a feature whose entire purpose is
   // reversibility, and it would be the one that destroys the work the user did
   // since the snapshot was taken.
-  const handleRestoreSnapshot = useCallback((text: string) => {
+  const handleRestoreSnapshot = useCallback((text: string, label: string) => {
     setProposedDoc(text);
+    setReviewLabel(label);
     setMode((m) => (m === "preview" ? "split" : m));
     showToast("Snapshot shown as a proposed change. Accept what you want, then save.", "info");
   }, [showToast]);
@@ -2072,12 +2095,18 @@ function AppContent() {
           <div
             ref={splitContainerRef}
             className="flex-1 overflow-hidden flex flex-row"
-            // Reserve space on the right for the AI panel so editor/preview reflow
-            // beside it instead of being covered. The panel itself is fixed at
-            // right-0 (above the status bar), which keeps window controls at the edge.
-            // min() mirrors the panel's own w-[400px] max-w-[90vw] so a narrow
-            // window reserves only as much space as the panel actually takes.
-            style={{ paddingRight: showAIPanel ? `min(${AI_PANEL_WIDTH}px, 90vw)` : 0, transition: "padding-right 0.15s ease" }}
+            // Reserve space on BOTH sides for whichever panels are open, so the
+            // editor and preview reflow beside them instead of being covered. The
+            // panels are `fixed` (left-0 / right-0, above the status bar), which is
+            // what keeps the window controls at the edge, and it is also why they
+            // take no layout space of their own and this padding has to stand in for
+            // them. min() mirrors each panel's own max width so a narrow window
+            // reserves only as much as the panel actually takes.
+            style={{
+              paddingLeft: leftPanel ? `min(${LEFT_PANEL_WIDTH}px, 90vw)` : 0,
+              paddingRight: showAIPanel ? `min(${AI_PANEL_WIDTH}px, 90vw)` : 0,
+              transition: "padding-left 0.15s ease, padding-right 0.15s ease",
+            }}
           >
             <div
               data-split-left
@@ -2109,6 +2138,7 @@ function AppContent() {
                 spellCheck={spellCheckEnabled}
                 aiConfig={aiConfig}
                 reviewDoc={proposedDoc}
+                reviewLabel={reviewLabel}
                 onReviewResolve={handleReviewResolve}
               />
             </div>

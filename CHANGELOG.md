@@ -44,10 +44,13 @@ divider is the upstream project's changelog, retained for provenance.
   Restoring is a PROPOSAL, not an act. Picking a snapshot loads it into the same
   diff view the AI review uses: the old text arrives as a proposed change against
   what is on screen now, with per-chunk accept and reject, and nothing reaches the
-  disk until Ctrl+S. There is deliberately no command that overwrites the file with
-  a snapshot. That would be the one irreversible operation in a feature whose whole
-  purpose is reversibility, and it would be the one that quietly destroys whatever
-  the user wrote since the snapshot was taken.
+  disk until Ctrl+S. The banner names the version on offer ("Snapshot from 3 minutes
+  ago") rather than the AI review's wording, because the text is the writer's own
+  earlier draft and crediting it to an AI would misdescribe what accepting it does.
+  There is deliberately no command that overwrites the file with a snapshot. That
+  would be the one irreversible operation in a feature whose whole purpose is
+  reversibility, and it would be the one that quietly destroys whatever the user
+  wrote since the snapshot was taken.
 
   The number that makes it work is `files.historyInterval` (60 seconds by default).
   Autosave writes 1.5 seconds after you stop typing, so a snapshot per save is a
@@ -113,6 +116,16 @@ divider is the upstream project's changelog, retained for provenance.
   choosing.
 
 ### Fixed
+
+- **The left sidebar panels covered the editor instead of sitting beside it.** Each
+  one is a `fixed left-0` aside 288px wide, and the editor still began at the window
+  edge underneath it, so the leftmost 288px of the text was hidden. It never showed,
+  because reader mode centers its column inside margins wide enough to swallow the
+  overlap, and the File Explorer and outline are usually read against reader mode.
+  Restoring a snapshot is what exposed it: that drops the editor into split mode, and
+  the diff's line numbers and the opening words of every changed line disappeared
+  under the History panel. The editor area now reserves room on the left exactly as
+  it already did on the right for the AI panel.
 
 - **Mermaid diagrams rendered light on a dark theme.** The mapping from an app
   theme to a mermaid one was a switch over theme ids whose default arm was the
