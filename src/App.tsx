@@ -68,6 +68,9 @@ const UnsavedChangesDialog = lazy(() =>
 const AIPanel = lazy(() =>
     import("./components/AIPanel").then((m) => ({ default: m.AIPanel }))
 );
+const HistoryPanel = lazy(() =>
+    import("./components/HistoryPanel").then((m) => ({ default: m.HistoryPanel }))
+);
 // Update popup — mounts on every launch, renders nothing unless a newer
 // signed release is found on GitHub (and the user hasn't skipped it).
 const UpdateDialog = lazy(() =>
@@ -91,6 +94,10 @@ import {
 import { resolveRelativePath } from "./utils/resolveRelativePath";
 import { errMessage } from "./utils/errors";
 import { revealMainWindow } from "./utils/appWindow";
+// Every write to a document goes through saveDocument, which is also what records
+// a version-history snapshot. See src/utils/saveDocument.ts for the one exception.
+import { saveDocument } from "./utils/saveDocument";
+import { setHistoryConfig } from "./utils/history";
 import { TabBar, type TabBarItem } from "./components/TabBar";
 import { TabContextMenu } from "./components/TabContextMenu";
 import {
@@ -205,6 +212,22 @@ function AppContent() {
   const [spellCheckEnabled] = useSetting<boolean>("editor.spellCheck");
   const [minimapEnabled, setMinimapEnabled] = useSetting<boolean>("editor.minimap");
   const [autoSaveEnabled] = useSetting<boolean>("files.autoSave");
+  const [historyEnabled, setHistoryEnabled] = useSetting<boolean>("files.history");
+  const [historyLimit] = useSetting<number>("files.historyLimit");
+  const [historyInterval] = useSetting<number>("files.historyInterval");
+
+  // Push the history settings to the save path. saveDocument() is called from a
+  // hook and from five callbacks, none of which should have to carry three
+  // preferences to reach it, so the module holds them and this keeps them current.
+  // Runs before any save can: an effect on mount beats the user's first keystroke.
+  useEffect(() => {
+    setHistoryConfig({
+      enabled: historyEnabled,
+      limit: historyLimit,
+      intervalSecs: historyInterval,
+    });
+  }, [historyEnabled, historyLimit, historyInterval]);
+
   const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
   // True while the launch-time file resolution (OS-opened CLI file, then
   // last-session restore) is still in flight. Shows a neutral splash instead
@@ -229,6 +252,7 @@ function AppContent() {
   // Sidebar panel state
   const [showFileExplorer, setShowFileExplorer] = useState(false);
   const [showTOC, setShowTOC] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [showAIPanel, setShowAIPanel] = useState(false);
   // Proposed document from Agent mode, shown as an inline diff for accept/reject.
   const [proposedDoc, setProposedDoc] = useState<string | null>(null);
@@ -715,7 +739,7 @@ function AppContent() {
         path = selected;
       }
       try {
-        await invoke("save_file", { path, content: t.content });
+        await saveDocument(path, t.content);
       } catch (err) {
         const msg = errMessage(err);
         showToast(msg || `Failed to save ${t.fileName}`, "error");
@@ -783,7 +807,7 @@ function AppContent() {
     const timer = window.setTimeout(async () => {
       for (const t of dirtyBg) {
         try {
-          const mtime = await invoke<number>("save_file", { path: t.filePath!, content: t.content });
+          const mtime = await saveDocument(t.filePath!, t.content);
           // Only mark saved if the snapshot still holds exactly what we wrote.
           commitTabs(
             tabsRef.current.map((x) =>
@@ -967,7 +991,7 @@ function AppContent() {
       path = selected;
     }
     try {
-      await invoke("save_file", { path, content: data.content });
+      await saveDocument(path, data.content);
     } catch (err) {
       const msg = errMessage(err);
       showToast(msg || "Failed to save file", "error");
@@ -1020,6 +1044,9 @@ function AppContent() {
     });
     if (!confirmed) return;
     try {
+      // NOT saveDocument: this writes an empty brand-new file, and a snapshot of
+      // nothing, taken before the note exists, is not history. It is a junk first
+      // entry in the list of every note ever created this way.
       await invoke<number>("save_file", { path, content: "" });
       await loadFile(path);
     } catch (err) {
@@ -1213,7 +1240,7 @@ function AppContent() {
     });
     if (!selected) return;
     try {
-      knownMtimeRef.current = await invoke<number>("save_file", { path: selected, content });
+      knownMtimeRef.current = await saveDocument(selected, content);
       setFilePath(selected);
       const name = selected.replace(/\\/g, "/").split("/").pop() || "Untitled";
       setFileName(name);
@@ -1244,7 +1271,7 @@ function AppContent() {
       return;
     }
     try {
-      knownMtimeRef.current = await invoke<number>("save_file", { path: filePath, content });
+      knownMtimeRef.current = await saveDocument(filePath, content);
       setOriginalContent(content);
       showToast("File saved", "success");
     } catch (err) {
@@ -1290,16 +1317,25 @@ function AppContent() {
     setMode((prev) => (prev === "split" ? "preview" : "split"));
   }, []);
 
-  // Toggle file explorer (mutually exclusive with TOC)
+  // The three LEFT panels occupy the same strip of screen, so opening one closes
+  // the others. There is no panel enum: they are independent booleans, kept
+  // exclusive by hand, and every new panel has to clear the other two here.
   const handleToggleFileExplorer = useCallback(() => {
     setShowFileExplorer((prev) => !prev);
     setShowTOC(false);
+    setShowHistory(false);
   }, []);
 
-  // Toggle table of contents (mutually exclusive with file explorer)
   const handleToggleTOC = useCallback(() => {
     setShowTOC((prev) => !prev);
     setShowFileExplorer(false);
+    setShowHistory(false);
+  }, []);
+
+  const handleToggleHistory = useCallback(() => {
+    setShowHistory((prev) => !prev);
+    setShowFileExplorer(false);
+    setShowTOC(false);
   }, []);
 
   // Toggle the right-side AI assistant panel.
@@ -1322,7 +1358,24 @@ function AppContent() {
   const closeAllPanels = useCallback(() => {
     setShowFileExplorer(false);
     setShowTOC(false);
+    setShowHistory(false);
   }, []);
+
+  // Restore a snapshot, by proposing it rather than performing it.
+  //
+  // This reuses the AI review flow exactly: the snapshot becomes the editor's doc
+  // and the CURRENT document becomes the merge view's `original`, so the user gets
+  // a per-chunk diff with accept/reject, autosave parks itself while it is up
+  // (isReviewActive), and nothing reaches the disk until they press Ctrl+S. There
+  // is deliberately no Rust command that overwrites the file with a snapshot: that
+  // would be the single irreversible act in a feature whose entire purpose is
+  // reversibility, and it would be the one that destroys the work the user did
+  // since the snapshot was taken.
+  const handleRestoreSnapshot = useCallback((text: string) => {
+    setProposedDoc(text);
+    setMode((m) => (m === "preview" ? "split" : m));
+    showToast("Snapshot shown as a proposed change. Accept what you want, then save.", "info");
+  }, [showToast]);
 
   // Handle file drop
   const handleFileDrop = useCallback(
@@ -1439,6 +1492,7 @@ function AppContent() {
     "view.split": handleToggleSplit,
     "view.explorer": handleToggleFileExplorer,
     "view.toc": handleToggleTOC,
+    "view.history": handleToggleHistory,
     "view.palette": () => setShowPalette(true),
     "help.shortcuts": () => setShowCheatsheet(true),
   };
@@ -1464,6 +1518,7 @@ function AppContent() {
   useGlobalShortcuts({
     handleOpenFile, handleSaveFile, handleSaveAs, handleNewFile,
     handleToggleMode, handleToggleSplit, handleToggleFileExplorer, handleToggleTOC,
+    handleToggleHistory,
     toggleFullscreen,
     openCheatsheet: () => setShowCheatsheet(true),
     openPalette: () => setShowPalette(true),
@@ -1637,6 +1692,15 @@ function AppContent() {
         icon: "format_list_bulleted",
         run: handleToggleTOC,
       });
+      items.push({
+        id: "view.history",
+        label: "Toggle version history",
+        hint: "Ctrl+Shift+H",
+        section: "View",
+        icon: "history",
+        keywords: "history versions snapshots restore revert undo previous older backup",
+        run: handleToggleHistory,
+      });
     }
 
     // Fullscreen works anywhere (including the welcome screen), so unlike the
@@ -1768,7 +1832,8 @@ function AppContent() {
     // (post-debounce) for no reason. Headings are computed below in a
     // separate hook that's gated on the palette actually being open.
     handleNewFile, handleOpenFile, handleSaveFile, handleSaveAs, handleOpenTutorial,
-    handleToggleSplit, handleToggleFileExplorer, handleToggleTOC, toggleFullscreen,
+    handleToggleSplit, handleToggleFileExplorer, handleToggleTOC, handleToggleHistory,
+    toggleFullscreen,
     loadFile, filePath, hasFile, showToast, closeTab,
     typewriterModeEnabled, toolbarVisible, aiEnabled, minimapEnabled, setMinimapEnabled,
     theme, setTheme,
@@ -2078,6 +2143,19 @@ function AppContent() {
               />
             </Suspense>
           )}
+          {showHistory && (
+            <Suspense fallback={null}>
+              <HistoryPanel
+                isOpen={showHistory}
+                filePath={filePath}
+                enabled={historyEnabled}
+                onEnable={() => setHistoryEnabled(true)}
+                onPreview={handleRestoreSnapshot}
+                onError={handleError}
+                onClose={closeAllPanels}
+              />
+            </Suspense>
+          )}
 
           {/* Right-side AI assistant panel. Reads the live document + current
               selection; chat is read-only for now (edit/agent flow is next). */}
@@ -2102,8 +2180,10 @@ function AppContent() {
             mode={mode}
             showFileExplorer={showFileExplorer}
             showTOC={showTOC}
+            showHistory={showHistory}
             onToggleFileExplorer={handleToggleFileExplorer}
             onToggleTOC={handleToggleTOC}
+            onToggleHistory={handleToggleHistory}
             wordCount={wordCount}
             charCount={charCount}
             readingTimeMin={readingTimeMin}

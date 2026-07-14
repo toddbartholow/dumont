@@ -13,6 +13,49 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Added
 
+- **Local version history: every save takes a snapshot, and any snapshot can be
+  brought back.** `Ctrl+Shift+H`, the clock icon in the status bar, View > Version
+  History, or the command palette. On by default (`files.history`), because a
+  safety net you have to know about and go and switch on is not one: the moment it
+  becomes useful is the moment it is too late to have enabled it. Snapshots live in
+  the app's data directory, not next to the document, so nothing appears in the
+  user's folders and nothing lands in their git repo.
+
+  Restoring is a PROPOSAL, not an act. Picking a snapshot loads it into the same
+  diff view the AI review uses: the old text arrives as a proposed change against
+  what is on screen now, with per-chunk accept and reject, and nothing reaches the
+  disk until Ctrl+S. There is deliberately no command that overwrites the file with
+  a snapshot. That would be the one irreversible operation in a feature whose whole
+  purpose is reversibility, and it would be the one that quietly destroys whatever
+  the user wrote since the snapshot was taken.
+
+  The number that makes it work is `files.historyInterval` (60 seconds by default).
+  Autosave writes 1.5 seconds after you stop typing, so a snapshot per save is a
+  snapshot every couple of seconds, and ten minutes of writing would push the
+  user's actual history out through the retention cap: a version history that
+  destroys history, silently, and worst for the people who write the most. So a
+  save that lands inside the interval is not recorded at all.
+
+  Skipping such a save is not the same as folding its content into the newest
+  snapshot, and the difference is the difference between a safety net and a trap.
+  Take the case the feature exists for: you delete three paragraphs and save. Fold
+  that content in and the newest snapshot becomes the DAMAGED one, thirty seconds
+  after the good copy was taken, and the good copy is gone. Skip it and the newest
+  snapshot still predates the deletion, which is the version you are reaching for.
+  A snapshot's content is always the document as it stood at that snapshot's
+  timestamp, never later. What you wrote in the last minute is not in the history,
+  but it is not lost either: autosave has already written it to the file itself.
+
+  `files.historyLimit` (50) caps how many are kept per file; the oldest are pruned,
+  content and all.
+
+  Writes are atomic (sibling temp file, fsync, rename), the same as settings.json
+  and the document itself. Without the fsync a crash can leave a snapshot that
+  exists, is named correctly, and is empty, which is precisely the failure this
+  feature exists to prevent. Snapshotting is fire-and-forget: it is never awaited,
+  it swallows its own errors, and it never raises a toast, so a full disk in the
+  history store cannot slow down or fail a save that in fact succeeded.
+
 - **Five more built-in themes: Solarized Dark, Solarized Light, Nord, Catppuccin
   Mocha and Catppuccin Latte.** Ten in total now, and a real light/dark balance:
   the five that shipped before were three darks (two of them high-chroma IDE

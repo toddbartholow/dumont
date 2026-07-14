@@ -157,6 +157,42 @@ export const SETTINGS: readonly SettingDef[] = [
         default: false,
         description: "Open every file in the reading view rather than the editor.",
     },
+    {
+        key: "files.history",
+        group: "files",
+        // ON by default, unlike every other files.* toggle. This is a data-loss
+        // safety net, and a safety net the user has to know about and go and switch
+        // on is not one: the moment it is useful is the moment it is too late to
+        // have enabled it.
+        type: "boolean",
+        default: true,
+        description: "Keep a local history of each file, snapshotting it as you save.",
+    },
+    {
+        key: "files.historyLimit",
+        group: "files",
+        type: "number",
+        default: 50,
+        min: 5,
+        max: 500,
+        description: "How many snapshots to keep per file. The oldest are dropped past this.",
+    },
+    {
+        key: "files.historyInterval",
+        group: "files",
+        type: "number",
+        default: 60,
+        min: 0,
+        max: 3600,
+        // The number that stops autosave from shredding the history. See
+        // src-tauri/src/history.rs: a save inside this window is not recorded at
+        // all, so the snapshot rate is bounded no matter how often the file is
+        // written, and the newest snapshot always predates the edits made since it.
+        // 0 records every single save, which with autosave on will churn through
+        // the limit above in minutes.
+        description:
+            "Seconds between snapshots. Saves made within this window of the newest snapshot are not recorded, which keeps autosave from filling the history with near-identical versions.",
+    },
 
     // --- ai ---
     {

@@ -7,8 +7,10 @@ interface StatusBarProps {
     mode?: "preview" | "code" | "split";
     showFileExplorer?: boolean;
     showTOC?: boolean;
+    showHistory?: boolean;
     onToggleFileExplorer?: () => void;
     onToggleTOC?: () => void;
+    onToggleHistory?: () => void;
     wordCount?: number;
     charCount?: number;
     readingTimeMin?: number;
@@ -34,8 +36,10 @@ function StatusBarImpl({
     mode = "preview",
     showFileExplorer = false,
     showTOC = false,
+    showHistory = false,
     onToggleFileExplorer,
     onToggleTOC,
+    onToggleHistory,
     wordCount,
     charCount,
     readingTimeMin,
@@ -78,6 +82,22 @@ function StatusBarImpl({
                 >
                     <span className="material-symbols-outlined text-[14px]">
                         format_list_bulleted
+                    </span>
+                </button>
+
+                {/* Version history */}
+                <button
+                    onClick={onToggleHistory}
+                    title="Version history (Ctrl+Shift+H)"
+                    aria-label={showHistory ? "Close version history" : "Open version history"}
+                    aria-pressed={showHistory}
+                    className={`btn-press flex items-center justify-center w-8 h-6 rounded transition-colors ${showHistory
+                        ? "bg-[var(--accent)] text-[var(--accent-text)]"
+                        : "hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        }`}
+                >
+                    <span className="material-symbols-outlined text-[14px]">
+                        history
                     </span>
                 </button>
             </div>

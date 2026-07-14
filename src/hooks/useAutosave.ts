@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { saveDocument } from "../utils/saveDocument";
 
 export interface UseAutosaveOptions {
   /** Master toggle (Settings → Editor). */
@@ -52,7 +52,11 @@ export function useAutosave({
     if (!enabled || !filePath || content === originalContent || isReviewActive) return;
     const id = window.setTimeout(async () => {
       try {
-        const mtime = await invoke<number>("save_file", { path: filePath, content });
+        // Through saveDocument, so an autosave is snapshotted like any other save.
+        // This is also the save that makes coalescing non-negotiable: at one write
+        // per 1.5 s of typing, an un-coalesced history would hold the last ninety
+        // seconds of the document and nothing else. See src-tauri/src/history.rs.
+        const mtime = await saveDocument(filePath, content);
         onSaved(mtime, content);
         lastErrorRef.current = 0;
       } catch (err) {

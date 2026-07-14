@@ -1,11 +1,12 @@
 // Modified by Todd Bartholow (2026) from an Apache-2.0 licensed original.
 // See NOTICE for attribution and license terms.
 
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { SettingsJsonHandle } from "./SettingsJsonEditor";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useTheme } from "../context/ThemeContext";
 import { useSetting, useSettings } from "../settings/SettingsProvider";
+import { SETTING_BY_KEY } from "../settings/schema";
 import { settingsPath } from "../settings/store";
 
 // Pulls in CodeMirror and the JSON grammar. Most people never open the JSON view,
@@ -81,6 +82,73 @@ function ToggleRow({ label, description, checked, onChange }: ToggleRowProps) {
                 />
             </span>
         </button>
+    );
+}
+
+interface NumberRowProps {
+    settingKey: string;
+    label: string;
+    description: string;
+    value: number;
+    onChange: (v: number) => void;
+    /** Rendered after the field: "snapshots", "seconds". */
+    suffix: string;
+}
+
+/**
+ * A bounded number, edited as text.
+ *
+ * The bounds are read from the schema by key, not passed in: they are declared
+ * once in schema.ts, where the linter and `coerce` also read them, and a second
+ * copy typed into a JSX prop is a second copy to forget to update.
+ *
+ * The field holds a DRAFT string rather than writing on every keystroke. Typing
+ * "120" over "60" passes through "1", and a straight-through write would clamp
+ * that to the minimum, land it in settings.json, and leave the user fighting their
+ * own text box. The value is committed (and clamped) on blur and on Enter.
+ */
+function NumberRow({ settingKey, label, description, value, onChange, suffix }: NumberRowProps) {
+    const def = SETTING_BY_KEY.get(settingKey);
+    const min = def?.min ?? 0;
+    const max = def?.max ?? Number.MAX_SAFE_INTEGER;
+    const id = useId();
+    const [draft, setDraft] = useState(String(value));
+
+    useEffect(() => { setDraft(String(value)); }, [value]);
+
+    const commit = () => {
+        const parsed = Number(draft);
+        if (!Number.isFinite(parsed)) {
+            setDraft(String(value));
+            return;
+        }
+        const clamped = Math.min(max, Math.max(min, Math.round(parsed)));
+        setDraft(String(clamped));
+        if (clamped !== value) onChange(clamped);
+    };
+
+    return (
+        <div className="w-full flex items-center justify-between gap-4 px-3.5 py-3">
+            <div className="flex flex-col items-start min-w-0">
+                <label htmlFor={id} className="text-sm font-medium text-[var(--text-primary)]">{label}</label>
+                <span className="text-[11px] text-[var(--text-muted)] mt-0.5">{description}</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+                <input
+                    id={id}
+                    type="number"
+                    inputMode="numeric"
+                    min={min}
+                    max={max}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onBlur={commit}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } }}
+                    className="w-[72px] px-2 py-1 text-sm text-right bg-[var(--bg-input)] border border-[var(--border)] rounded-[var(--radius-sm)] text-[var(--text-primary)] outline-none focus:border-[var(--focus-ring)]"
+                />
+                <span className="text-[11px] text-[var(--text-muted)] w-[62px]">{suffix}</span>
+            </div>
+        </div>
     );
 }
 
@@ -178,6 +246,9 @@ export function SettingsModal({ isOpen, onClose, initialJson = false }: Settings
     const [autoSave, setAutoSave] = useSetting<boolean>("files.autoSave");
     const [openInReader, setOpenInReader] = useSetting<boolean>("files.openInReader");
     const [minimap, setMinimap] = useSetting<boolean>("editor.minimap");
+    const [history, setHistory] = useSetting<boolean>("files.history");
+    const [historyLimit, setHistoryLimit] = useSetting<number>("files.historyLimit");
+    const [historyInterval, setHistoryInterval] = useSetting<number>("files.historyInterval");
 
     // Seeded with the build-time constant so the About pane never flashes empty;
     // the async call only confirms it (or corrects it after an auto-update).
@@ -603,6 +674,30 @@ export function SettingsModal({ isOpen, onClose, initialJson = false }: Settings
                                     // file open (same pattern as toggle-ai-panel).
                                     <ToggleRow label="Open files in reader mode" description="Every file opens read-first; editing stays one click away" checked={openInReader}
                                         onChange={setOpenInReader} />
+                                )}
+                                {matches("version history snapshots") && (
+                                    <ToggleRow label="Version history" description="Snapshot each file as you save it (Ctrl+Shift+H to browse)" checked={history}
+                                        onChange={setHistory} />
+                                )}
+                                {history && matches("version history snapshots limit") && (
+                                    <NumberRow
+                                        settingKey="files.historyLimit"
+                                        label="Snapshots kept"
+                                        description="Per file. The oldest are dropped past this."
+                                        value={historyLimit}
+                                        onChange={setHistoryLimit}
+                                        suffix="snapshots"
+                                    />
+                                )}
+                                {history && matches("version history snapshots interval") && (
+                                    <NumberRow
+                                        settingKey="files.historyInterval"
+                                        label="Snapshot interval"
+                                        description="A save within this window replaces the last snapshot instead of adding one."
+                                        value={historyInterval}
+                                        onChange={setHistoryInterval}
+                                        suffix="seconds"
+                                    />
                                 )}
                             </div>
                         )}

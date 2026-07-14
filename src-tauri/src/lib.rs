@@ -3,6 +3,7 @@
 
 mod ai;
 mod commands;
+mod history;
 mod menu;
 mod pdf;
 mod settings;
@@ -199,6 +200,10 @@ pub fn run() {
             settings::get_settings_path,
             themes::read_themes,
             themes::get_themes_dir,
+            history::snapshot_file,
+            history::list_snapshots,
+            history::read_snapshot,
+            history::clear_history,
             pdf::export_pdf,
             ai::ai_request,
             ai::ai_cancel
