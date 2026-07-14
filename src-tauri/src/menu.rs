@@ -192,6 +192,11 @@ pub fn build_menu(app: &AppHandle, recents: &[RecentItem]) -> tauri::Result<Menu
                 .accelerator("CmdOrCtrl+Shift+B")
                 .build(app)?,
         )
+        .item(
+            &MenuItemBuilder::with_id("view.history", "Version History")
+                .accelerator("CmdOrCtrl+Shift+H")
+                .build(app)?,
+        )
         .separator()
         .item(
             // No accelerator: Cmd+K is the editor's insert-link. Ctrl+K still opens it.

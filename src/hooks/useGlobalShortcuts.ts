@@ -15,6 +15,8 @@ export interface ShortcutHandlers {
     handleToggleTOC: () => void;
     /** Toggle the backlinks panel (Ctrl+Shift+B). */
     handleToggleBacklinks: () => void;
+    /** Toggle the version-history panel (Ctrl+Shift+H). */
+    handleToggleHistory: () => void;
     openCheatsheet: () => void;
     openPalette: () => void;
     openSettings: () => void;
@@ -78,6 +80,13 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers) {
             if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.key === "b" || e.key === "B")) {
                 e.preventDefault();
                 if (s.hasFile) s.handleToggleBacklinks();
+                return;
+            }
+            // Ctrl+Shift+H - Toggle version history. Nothing else claims it: the
+            // editor binds Mod-h for replace, which is unshifted.
+            if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.key === "h" || e.key === "H")) {
+                e.preventDefault();
+                if (s.hasFile) s.handleToggleHistory();
                 return;
             }
             // Ctrl+O - Open file (without Shift). Match both cases so CapsLock

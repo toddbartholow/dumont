@@ -17,6 +17,8 @@ function makeHandlers(over: Partial<ShortcutHandlers> = {}): ShortcutHandlers {
         toggleFullscreen: vi.fn(),
         handleToggleFileExplorer: vi.fn(),
         handleToggleTOC: vi.fn(),
+        handleToggleBacklinks: vi.fn(),
+        handleToggleHistory: vi.fn(),
         openCheatsheet: vi.fn(),
         openPalette: vi.fn(),
         openSettings: vi.fn(),
@@ -92,6 +94,11 @@ describe("useGlobalShortcuts", () => {
         window.removeEventListener("dumont:ai-assist", onAi);
         expect(onAi).toHaveBeenCalledTimes(1);
     });
+
+    it("Ctrl+Shift+H toggles version history", () => {
+        press({ key: "H", ctrlKey: true, shiftKey: true });
+        expect(h.handleToggleHistory).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe("useGlobalShortcuts gating", () => {
@@ -114,5 +121,37 @@ describe("useGlobalShortcuts gating", () => {
         render(<Harness handlers={h} />);
         press({ key: "f", ctrlKey: true });
         expect(h.openPreviewFind).not.toHaveBeenCalled();
+    });
+
+    it("Ctrl+Shift+H does nothing on the welcome screen", () => {
+        const h = makeHandlers({ hasFile: false, content: "" });
+        render(<Harness handlers={h} />);
+        press({ key: "H", ctrlKey: true, shiftKey: true });
+        expect(h.handleToggleHistory).not.toHaveBeenCalled();
+    });
+
+    it("Ctrl+Shift+B does nothing on the welcome screen", () => {
+        const h = makeHandlers({ hasFile: false, content: "" });
+        render(<Harness handlers={h} />);
+        press({ key: "B", ctrlKey: true, shiftKey: true });
+        expect(h.handleToggleBacklinks).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Ctrl+B is the editor's bold. Only the SHIFTED chord may reach backlinks, or
+     * binding this panel would silently take bold away from every document.
+     */
+    it("leaves an unshifted Ctrl+B alone, so the editor keeps bold", () => {
+        const h = makeHandlers();
+        render(<Harness handlers={h} />);
+        press({ key: "b", ctrlKey: true });
+        expect(h.handleToggleBacklinks).not.toHaveBeenCalled();
+    });
+
+    it("Ctrl+Shift+B opens backlinks when a file is open", () => {
+        const h = makeHandlers();
+        render(<Harness handlers={h} />);
+        press({ key: "B", ctrlKey: true, shiftKey: true });
+        expect(h.handleToggleBacklinks).toHaveBeenCalledTimes(1);
     });
 });

@@ -71,6 +71,9 @@ const UnsavedChangesDialog = lazy(() =>
 const AIPanel = lazy(() =>
     import("./components/AIPanel").then((m) => ({ default: m.AIPanel }))
 );
+const HistoryPanel = lazy(() =>
+    import("./components/HistoryPanel").then((m) => ({ default: m.HistoryPanel }))
+);
 // Update popup — mounts on every launch, renders nothing unless a newer
 // signed release is found on GitHub (and the user hasn't skipped it).
 const UpdateDialog = lazy(() =>
@@ -94,6 +97,10 @@ import {
 import { resolveRelativePath } from "./utils/resolveRelativePath";
 import { errMessage } from "./utils/errors";
 import { revealMainWindow } from "./utils/appWindow";
+// Every write to a document goes through saveDocument, which is also what records
+// a version-history snapshot. See src/utils/saveDocument.ts for the one exception.
+import { saveDocument } from "./utils/saveDocument";
+import { setHistoryConfig } from "./utils/history";
 import { TabBar, type TabBarItem } from "./components/TabBar";
 import { TabContextMenu } from "./components/TabContextMenu";
 import {
@@ -121,6 +128,10 @@ interface FileData {
   /** Last-modified time (ms since epoch) — used to detect external edits. */
   modified: number;
 }
+
+/** The left sidebar holds exactly one panel at a time, or none. */
+type OpenLeftPanel = "explorer" | "toc" | "backlinks" | "history";
+type LeftPanel = OpenLeftPanel | null;
 
 // Platform-aware AI shortcut hint. Windows uses Alt+J because WebView2 reserves
 // Ctrl+J for its Downloads UI before the page sees it; macOS shows ⌘J. (AI-02.)
@@ -208,6 +219,22 @@ function AppContent() {
   const [spellCheckEnabled] = useSetting<boolean>("editor.spellCheck");
   const [minimapEnabled, setMinimapEnabled] = useSetting<boolean>("editor.minimap");
   const [autoSaveEnabled] = useSetting<boolean>("files.autoSave");
+  const [historyEnabled, setHistoryEnabled] = useSetting<boolean>("files.history");
+  const [historyLimit] = useSetting<number>("files.historyLimit");
+  const [historyInterval] = useSetting<number>("files.historyInterval");
+
+  // Push the history settings to the save path. saveDocument() is called from a
+  // hook and from five callbacks, none of which should have to carry three
+  // preferences to reach it, so the module holds them and this keeps them current.
+  // Runs before any save can: an effect on mount beats the user's first keystroke.
+  useEffect(() => {
+    setHistoryConfig({
+      enabled: historyEnabled,
+      limit: historyLimit,
+      intervalSecs: historyInterval,
+    });
+  }, [historyEnabled, historyLimit, historyInterval]);
+
   const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
   // True while the launch-time file resolution (OS-opened CLI file, then
   // last-session restore) is still in flight. Shows a neutral splash instead
@@ -229,10 +256,21 @@ function AppContent() {
   const [previewFindOpen, setPreviewFindOpen] = useState(false);
   // Autosave: save a moment after the user stops typing (Settings → Editor).
 
-  // Sidebar panel state
-  const [showFileExplorer, setShowFileExplorer] = useState(false);
-  const [showTOC, setShowTOC] = useState(false);
-  const [showBacklinks, setShowBacklinks] = useState(false);
+  // Sidebar panel state.
+  //
+  // The LEFT panels share one strip of screen, so at most one is ever open. They
+  // used to be independent booleans, with each toggle responsible for clearing
+  // every other one by hand. That is fine for two and a liability at four: it is
+  // twelve calls that all have to stay in step, and the one you forget does not
+  // fail loudly, it just quietly draws two panels on top of each other. One slot
+  // makes the exclusion structural, so a fifth panel cannot reintroduce the bug.
+  const [leftPanel, setLeftPanel] = useState<LeftPanel>(null);
+  const showFileExplorer = leftPanel === "explorer";
+  const showTOC = leftPanel === "toc";
+  const showBacklinks = leftPanel === "backlinks";
+  const showHistory = leftPanel === "history";
+
+  // The AI panel is on the RIGHT and coexists with any of the above.
   const [showAIPanel, setShowAIPanel] = useState(false);
   // Bumped after every successful save (manual, Save As, autosave). The backlinks
   // panel re-runs its scan when it changes: a save is the moment a folder's links
@@ -724,7 +762,7 @@ function AppContent() {
         path = selected;
       }
       try {
-        await invoke("save_file", { path, content: t.content });
+        await saveDocument(path, t.content);
       } catch (err) {
         const msg = errMessage(err);
         showToast(msg || `Failed to save ${t.fileName}`, "error");
@@ -794,7 +832,7 @@ function AppContent() {
       let wrote = false;
       for (const t of dirtyBg) {
         try {
-          const mtime = await invoke<number>("save_file", { path: t.filePath!, content: t.content });
+          const mtime = await saveDocument(t.filePath!, t.content);
           // Only mark saved if the snapshot still holds exactly what we wrote.
           commitTabs(
             tabsRef.current.map((x) =>
@@ -983,7 +1021,7 @@ function AppContent() {
       path = selected;
     }
     try {
-      await invoke("save_file", { path, content: data.content });
+      await saveDocument(path, data.content);
     } catch (err) {
       const msg = errMessage(err);
       showToast(msg || "Failed to save file", "error");
@@ -1036,6 +1074,9 @@ function AppContent() {
     });
     if (!confirmed) return;
     try {
+      // NOT saveDocument: this writes an empty brand-new file, and a snapshot of
+      // nothing, taken before the note exists, is not history. It is a junk first
+      // entry in the list of every note ever created this way.
       await invoke<number>("save_file", { path, content: "" });
       await loadFile(path);
     } catch (err) {
@@ -1229,7 +1270,7 @@ function AppContent() {
     });
     if (!selected) return;
     try {
-      knownMtimeRef.current = await invoke<number>("save_file", { path: selected, content });
+      knownMtimeRef.current = await saveDocument(selected, content);
       setFilePath(selected);
       const name = selected.replace(/\\/g, "/").split("/").pop() || "Untitled";
       setFileName(name);
@@ -1261,7 +1302,7 @@ function AppContent() {
       return;
     }
     try {
-      knownMtimeRef.current = await invoke<number>("save_file", { path: filePath, content });
+      knownMtimeRef.current = await saveDocument(filePath, content);
       setOriginalContent(content);
       bumpSaved();
       showToast("File saved", "success");
@@ -1308,26 +1349,17 @@ function AppContent() {
     setMode((prev) => (prev === "split" ? "preview" : "split"));
   }, []);
 
-  // The three left-hand panels share one slot on screen, so opening any of them
-  // closes the other two. There is no panel enum: they are independent booleans
-  // and this is the only place that keeps them exclusive.
-  const handleToggleFileExplorer = useCallback(() => {
-    setShowFileExplorer((prev) => !prev);
-    setShowTOC(false);
-    setShowBacklinks(false);
-  }, []);
+  // Open the named left panel, or close it if it is the one already open. The
+  // other three need no mention: holding a single slot is what closes them.
+  const toggleLeftPanel = useCallback(
+    (panel: OpenLeftPanel) => setLeftPanel((cur) => (cur === panel ? null : panel)),
+    []
+  );
 
-  const handleToggleTOC = useCallback(() => {
-    setShowTOC((prev) => !prev);
-    setShowFileExplorer(false);
-    setShowBacklinks(false);
-  }, []);
-
-  const handleToggleBacklinks = useCallback(() => {
-    setShowBacklinks((prev) => !prev);
-    setShowFileExplorer(false);
-    setShowTOC(false);
-  }, []);
+  const handleToggleFileExplorer = useCallback(() => toggleLeftPanel("explorer"), [toggleLeftPanel]);
+  const handleToggleTOC = useCallback(() => toggleLeftPanel("toc"), [toggleLeftPanel]);
+  const handleToggleBacklinks = useCallback(() => toggleLeftPanel("backlinks"), [toggleLeftPanel]);
+  const handleToggleHistory = useCallback(() => toggleLeftPanel("history"), [toggleLeftPanel]);
 
   // Toggle the right-side AI assistant panel.
   const handleToggleAI = useCallback(() => setShowAIPanel((v) => !v), []);
@@ -1345,12 +1377,25 @@ function AppContent() {
     setProposedDoc(null);
   }, []);
 
-  // Close all panels
-  const closeAllPanels = useCallback(() => {
-    setShowFileExplorer(false);
-    setShowTOC(false);
-    setShowBacklinks(false);
-  }, []);
+  // Close whichever left panel is open. This is what every left panel is handed as
+  // its onClose, and what Escape reaches.
+  const closeAllPanels = useCallback(() => setLeftPanel(null), []);
+
+  // Restore a snapshot, by proposing it rather than performing it.
+  //
+  // This reuses the AI review flow exactly: the snapshot becomes the editor's doc
+  // and the CURRENT document becomes the merge view's `original`, so the user gets
+  // a per-chunk diff with accept/reject, autosave parks itself while it is up
+  // (isReviewActive), and nothing reaches the disk until they press Ctrl+S. There
+  // is deliberately no Rust command that overwrites the file with a snapshot: that
+  // would be the single irreversible act in a feature whose entire purpose is
+  // reversibility, and it would be the one that destroys the work the user did
+  // since the snapshot was taken.
+  const handleRestoreSnapshot = useCallback((text: string) => {
+    setProposedDoc(text);
+    setMode((m) => (m === "preview" ? "split" : m));
+    showToast("Snapshot shown as a proposed change. Accept what you want, then save.", "info");
+  }, [showToast]);
 
   // Handle file drop
   const handleFileDrop = useCallback(
@@ -1468,6 +1513,7 @@ function AppContent() {
     "view.explorer": handleToggleFileExplorer,
     "view.toc": handleToggleTOC,
     "view.backlinks": handleToggleBacklinks,
+    "view.history": handleToggleHistory,
     "view.palette": () => setShowPalette(true),
     "help.shortcuts": () => setShowCheatsheet(true),
   };
@@ -1494,6 +1540,7 @@ function AppContent() {
     handleOpenFile, handleSaveFile, handleSaveAs, handleNewFile,
     handleToggleMode, handleToggleSplit, handleToggleFileExplorer, handleToggleTOC,
     handleToggleBacklinks,
+    handleToggleHistory,
     toggleFullscreen,
     openCheatsheet: () => setShowCheatsheet(true),
     openPalette: () => setShowPalette(true),
@@ -1676,6 +1723,15 @@ function AppContent() {
         keywords: "backlinks linked mentions wikilink references incoming links",
         run: handleToggleBacklinks,
       });
+      items.push({
+        id: "view.history",
+        label: "Toggle version history",
+        hint: "Ctrl+Shift+H",
+        section: "View",
+        icon: "history",
+        keywords: "history versions snapshots restore revert undo previous older backup",
+        run: handleToggleHistory,
+      });
     }
 
     // Fullscreen works anywhere (including the welcome screen), so unlike the
@@ -1808,6 +1864,7 @@ function AppContent() {
     // separate hook that's gated on the palette actually being open.
     handleNewFile, handleOpenFile, handleSaveFile, handleSaveAs, handleOpenTutorial,
     handleToggleSplit, handleToggleFileExplorer, handleToggleTOC, handleToggleBacklinks,
+    handleToggleHistory,
     toggleFullscreen,
     loadFile, filePath, hasFile, showToast, closeTab,
     typewriterModeEnabled, toolbarVisible, aiEnabled, minimapEnabled, setMinimapEnabled,
@@ -2131,6 +2188,20 @@ function AppContent() {
             </Suspense>
           )}
 
+          {showHistory && (
+            <Suspense fallback={null}>
+              <HistoryPanel
+                isOpen={showHistory}
+                filePath={filePath}
+                enabled={historyEnabled}
+                onEnable={() => setHistoryEnabled(true)}
+                onPreview={handleRestoreSnapshot}
+                onError={handleError}
+                onClose={closeAllPanels}
+              />
+            </Suspense>
+          )}
+
           {/* Right-side AI assistant panel. Reads the live document + current
               selection; chat is read-only for now (edit/agent flow is next). */}
           {aiEnabled && showAIPanel && (
@@ -2155,9 +2226,11 @@ function AppContent() {
             showFileExplorer={showFileExplorer}
             showTOC={showTOC}
             showBacklinks={showBacklinks}
+            showHistory={showHistory}
             onToggleFileExplorer={handleToggleFileExplorer}
             onToggleTOC={handleToggleTOC}
             onToggleBacklinks={handleToggleBacklinks}
+            onToggleHistory={handleToggleHistory}
             wordCount={wordCount}
             charCount={charCount}
             readingTimeMin={readingTimeMin}

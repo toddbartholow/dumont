@@ -58,6 +58,7 @@ const groups: ShortcutGroup[] = [
             { keys: `${cmd}+Shift+E`, description: "Toggle file explorer" },
             { keys: `${cmd}+Shift+F`, description: "Search across files" },
             { keys: `${cmd}+Shift+O`, description: "Toggle outline" },
+            { keys: `${cmd}+Shift+H`, description: "Toggle version history" },
             { keys: `${cmd}+P`, description: "Command palette" },
             { keys: `${cmd}+,`, description: "Open settings" },
             { keys: "?", description: "Show this cheatsheet" },
