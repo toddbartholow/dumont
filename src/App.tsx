@@ -47,6 +47,9 @@ const FileExplorer = lazy(() =>
 const TableOfContents = lazy(() =>
     import("./components/TableOfContents").then((m) => ({ default: m.TableOfContents }))
 );
+const BacklinksPanel = lazy(() =>
+    import("./components/BacklinksPanel").then((m) => ({ default: m.BacklinksPanel }))
+);
 const SettingsModal = lazy(() =>
     import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal }))
 );
@@ -229,7 +232,13 @@ function AppContent() {
   // Sidebar panel state
   const [showFileExplorer, setShowFileExplorer] = useState(false);
   const [showTOC, setShowTOC] = useState(false);
+  const [showBacklinks, setShowBacklinks] = useState(false);
   const [showAIPanel, setShowAIPanel] = useState(false);
+  // Bumped after every successful save (manual, Save As, autosave). The backlinks
+  // panel re-runs its scan when it changes: a save is the moment a folder's links
+  // can differ from what the panel is currently showing.
+  const [savedTick, setSavedTick] = useState(0);
+  const bumpSaved = useCallback(() => setSavedTick((n) => n + 1), []);
   // Proposed document from Agent mode, shown as an inline diff for accept/reject.
   const [proposedDoc, setProposedDoc] = useState<string | null>(null);
 
@@ -755,7 +764,8 @@ function AppContent() {
   const handleAutosaved = useCallback((mtime: number, saved: string) => {
     knownMtimeRef.current = mtime;
     setOriginalContent(saved);
-  }, []);
+    bumpSaved();
+  }, [bumpSaved]);
   const handleAutosaveError = useCallback((msg: string) => showToast(msg, "error"), [showToast]);
   useAutosave({
     enabled: autoSaveEnabled,
@@ -781,6 +791,7 @@ function AppContent() {
     );
     if (dirtyBg.length === 0) return;
     const timer = window.setTimeout(async () => {
+      let wrote = false;
       for (const t of dirtyBg) {
         try {
           const mtime = await invoke<number>("save_file", { path: t.filePath!, content: t.content });
@@ -792,11 +803,16 @@ function AppContent() {
                 : x
             )
           );
+          wrote = true;
         } catch {/* best-effort; the active-tab path surfaces disk errors */}
       }
+      // A background tab that just landed on disk may be the thing that links
+      // here, so the backlinks panel has to re-scan. Nothing else would tell it:
+      // the folder did change, but the window never lost focus.
+      if (wrote) bumpSaved();
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [tabs, autoSaveEnabled, commitTabs]);
+  }, [tabs, autoSaveEnabled, commitTabs, bumpSaved]);
 
   // External-change detection for BACKGROUND tabs. The active tab is handled by
   // useExternalChangeWatcher; on window focus we also stat every other open
@@ -1229,13 +1245,14 @@ function AppContent() {
           knownMtime: knownMtimeRef.current,
         } : t)));
       }
+      bumpSaved();
       showToast("File saved", "success");
     } catch (err) {
       console.error("Failed to save file:", err);
       const msg = errMessage(err);
       showToast(msg || "Failed to save file", "error");
     }
-  }, [content, fileName, showToast, commitTabs]);
+  }, [content, fileName, showToast, commitTabs, bumpSaved]);
 
   // Save file (Save As if no path yet)
   const handleSaveFile = useCallback(async () => {
@@ -1246,13 +1263,14 @@ function AppContent() {
     try {
       knownMtimeRef.current = await invoke<number>("save_file", { path: filePath, content });
       setOriginalContent(content);
+      bumpSaved();
       showToast("File saved", "success");
     } catch (err) {
       console.error("Failed to save file:", err);
       const msg = errMessage(err);
       showToast(msg || "Failed to save file", "error");
     }
-  }, [filePath, content, showToast, handleSaveAs]);
+  }, [filePath, content, showToast, handleSaveAs, bumpSaved]);
 
   // Runtime file-open forwards. Cold-start CLI files are handled by the pull
   // in the boot effect above; this event now arrives only from the
@@ -1290,16 +1308,25 @@ function AppContent() {
     setMode((prev) => (prev === "split" ? "preview" : "split"));
   }, []);
 
-  // Toggle file explorer (mutually exclusive with TOC)
+  // The three left-hand panels share one slot on screen, so opening any of them
+  // closes the other two. There is no panel enum: they are independent booleans
+  // and this is the only place that keeps them exclusive.
   const handleToggleFileExplorer = useCallback(() => {
     setShowFileExplorer((prev) => !prev);
     setShowTOC(false);
+    setShowBacklinks(false);
   }, []);
 
-  // Toggle table of contents (mutually exclusive with file explorer)
   const handleToggleTOC = useCallback(() => {
     setShowTOC((prev) => !prev);
     setShowFileExplorer(false);
+    setShowBacklinks(false);
+  }, []);
+
+  const handleToggleBacklinks = useCallback(() => {
+    setShowBacklinks((prev) => !prev);
+    setShowFileExplorer(false);
+    setShowTOC(false);
   }, []);
 
   // Toggle the right-side AI assistant panel.
@@ -1322,6 +1349,7 @@ function AppContent() {
   const closeAllPanels = useCallback(() => {
     setShowFileExplorer(false);
     setShowTOC(false);
+    setShowBacklinks(false);
   }, []);
 
   // Handle file drop
@@ -1439,6 +1467,7 @@ function AppContent() {
     "view.split": handleToggleSplit,
     "view.explorer": handleToggleFileExplorer,
     "view.toc": handleToggleTOC,
+    "view.backlinks": handleToggleBacklinks,
     "view.palette": () => setShowPalette(true),
     "help.shortcuts": () => setShowCheatsheet(true),
   };
@@ -1464,6 +1493,7 @@ function AppContent() {
   useGlobalShortcuts({
     handleOpenFile, handleSaveFile, handleSaveAs, handleNewFile,
     handleToggleMode, handleToggleSplit, handleToggleFileExplorer, handleToggleTOC,
+    handleToggleBacklinks,
     toggleFullscreen,
     openCheatsheet: () => setShowCheatsheet(true),
     openPalette: () => setShowPalette(true),
@@ -1637,6 +1667,15 @@ function AppContent() {
         icon: "format_list_bulleted",
         run: handleToggleTOC,
       });
+      items.push({
+        id: "view.backlinks",
+        label: "Toggle backlinks",
+        hint: "Ctrl+Shift+B",
+        section: "View",
+        icon: "link",
+        keywords: "backlinks linked mentions wikilink references incoming links",
+        run: handleToggleBacklinks,
+      });
     }
 
     // Fullscreen works anywhere (including the welcome screen), so unlike the
@@ -1768,7 +1807,8 @@ function AppContent() {
     // (post-debounce) for no reason. Headings are computed below in a
     // separate hook that's gated on the palette actually being open.
     handleNewFile, handleOpenFile, handleSaveFile, handleSaveAs, handleOpenTutorial,
-    handleToggleSplit, handleToggleFileExplorer, handleToggleTOC, toggleFullscreen,
+    handleToggleSplit, handleToggleFileExplorer, handleToggleTOC, handleToggleBacklinks,
+    toggleFullscreen,
     loadFile, filePath, hasFile, showToast, closeTab,
     typewriterModeEnabled, toolbarVisible, aiEnabled, minimapEnabled, setMinimapEnabled,
     theme, setTheme,
@@ -2078,6 +2118,18 @@ function AppContent() {
               />
             </Suspense>
           )}
+          {showBacklinks && (
+            <Suspense fallback={null}>
+              <BacklinksPanel
+                isOpen={showBacklinks}
+                currentFilePath={filePath}
+                currentFileName={fileName}
+                refreshKey={savedTick}
+                onOpenResult={handleOpenSearchResult}
+                onClose={closeAllPanels}
+              />
+            </Suspense>
+          )}
 
           {/* Right-side AI assistant panel. Reads the live document + current
               selection; chat is read-only for now (edit/agent flow is next). */}
@@ -2102,8 +2154,10 @@ function AppContent() {
             mode={mode}
             showFileExplorer={showFileExplorer}
             showTOC={showTOC}
+            showBacklinks={showBacklinks}
             onToggleFileExplorer={handleToggleFileExplorer}
             onToggleTOC={handleToggleTOC}
+            onToggleBacklinks={handleToggleBacklinks}
             wordCount={wordCount}
             charCount={charCount}
             readingTimeMin={readingTimeMin}

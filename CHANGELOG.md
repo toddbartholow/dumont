@@ -13,6 +13,24 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Added
 
+- **Backlinks (linked mentions).** A left-hand panel listing every `[[wikilink]]`
+  that points at the open note: which file it is in, which line, the line itself,
+  and the alias when the link carries one. Clicking a mention opens that file at
+  that line. Ctrl+Shift+B, the status bar's link button, View > Backlinks, or the
+  command palette.
+
+  It scans the open note's OWN FOLDER, one level, and does not recurse. That is
+  the wikilink resolver's rule rather than a shortcut: `[[Foo]]` resolves against
+  the folder of the file it is written in, so a `[[Foo]]` in `sub/Baz.md` opens
+  `sub/Foo.md` and not the `Foo.md` one level up. Listing it under the wrong
+  note's backlinks would be a lie about where the link goes.
+
+  Matching is case-insensitive, also for a reason: macOS and Windows both resolve
+  `[[foo]]` to `Foo.md`, and Dumont's resolver probes the filesystem, so on those
+  platforms the link really does open the note. A `[[Foobar]]` is still a
+  different note, and a target the resolver would refuse (anything with a path
+  separator or a `..`) is not counted at all.
+
 - **Five more built-in themes: Solarized Dark, Solarized Light, Nord, Catppuccin
   Mocha and Catppuccin Latte.** Ten in total now, and a real light/dark balance:
   the five that shipped before were three darks (two of them high-chroma IDE

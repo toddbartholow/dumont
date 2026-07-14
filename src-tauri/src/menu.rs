@@ -185,6 +185,13 @@ pub fn build_menu(app: &AppHandle, recents: &[RecentItem]) -> tauri::Result<Menu
                 .accelerator("CmdOrCtrl+Shift+O")
                 .build(app)?,
         )
+        .item(
+            // Shift is what keeps this one safe: Cmd+B is the editor's bold, and a
+            // menu accelerator would take it. Cmd+Shift+B is bound to nothing.
+            &MenuItemBuilder::with_id("view.backlinks", "Backlinks")
+                .accelerator("CmdOrCtrl+Shift+B")
+                .build(app)?,
+        )
         .separator()
         .item(
             // No accelerator: Cmd+K is the editor's insert-link. Ctrl+K still opens it.

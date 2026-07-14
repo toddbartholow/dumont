@@ -504,6 +504,216 @@ fn search_markdown_tree(root: PathBuf, query: &str, case_sensitive: bool) -> Vec
     results
 }
 
+/// One `[[wikilink]]` pointing at the current note.
+#[derive(Debug, Serialize)]
+pub struct BacklinkMatch {
+    /// 1-based line number.
+    pub line: u32,
+    /// The trimmed (and possibly truncated) line the link sits on.
+    pub text: String,
+    /// The `alias` half of `[[target|alias]]`, when the link has one.
+    pub alias: Option<String>,
+}
+
+/// All the links to the current note found in one file.
+#[derive(Debug, Serialize)]
+pub struct BacklinkResult {
+    pub path: String,
+    pub name: String,
+    pub matches: Vec<BacklinkMatch>,
+}
+
+// Bounds, in the spirit of the SEARCH_* caps above. Separate constants because a
+// backlink scan is one flat directory rather than a tree, so the file ceiling can
+// be much lower: 5000 markdown files in a SINGLE folder is not a note vault, it is
+// a pathological case, and we would rather return partial results than stall.
+const BACKLINK_MAX_FILES: usize = 2000; // markdown files scanned in the folder
+const BACKLINK_MAX_RESULTS: usize = 300; // files returned with at least one link
+const BACKLINK_MAX_MATCHES_PER_FILE: usize = 50;
+const BACKLINK_MAX_FILE_BYTES: u64 = 5 * 1024 * 1024; // skip very large files
+const BACKLINK_SNIPPET_CHARS: usize = 240; // truncate long matching lines
+
+/// Find every `[[wikilink]]` in `directory` that points at `note_name` (the
+/// current note's basename with its extension stripped).
+///
+/// SAME FOLDER, ONE LEVEL, NO RECURSION, and that is correctness rather than a
+/// shortcut: the wikilink resolver rejects any target with a path separator and
+/// resolves `[[Foo]]` against the LINKING file's own directory. A `[[Foo]]` in
+/// `sub/Baz.md` therefore opens `sub/Foo.md`, never the `Foo.md` one level up,
+/// so listing it as a backlink of `Foo.md` would be a lie.
+#[tauri::command]
+pub async fn find_backlinks(
+    directory: String,
+    note_name: String,
+) -> Result<Vec<BacklinkResult>, CommandError> {
+    let note = note_name.trim().to_string();
+    if note.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dir = PathBuf::from(&directory);
+    if !dir.is_dir() {
+        return Err(CommandError::FileNotFound(directory));
+    }
+
+    // Blocking I/O; keep it off the async runtime's worker threads.
+    tokio::task::spawn_blocking(move || Ok(scan_backlinks(dir, &note)))
+        .await
+        .map_err(|e| CommandError::ReadError(e.to_string()))?
+}
+
+/// Synchronous, bounded, single-level scan used by `find_backlinks`. Pulled out
+/// so it can be unit-tested without a Tauri/async harness. `note_name` is assumed
+/// non-empty and already trimmed.
+fn scan_backlinks(dir: PathBuf, note_name: &str) -> Vec<BacklinkResult> {
+    // Case-INSENSITIVE, deliberately. macOS (APFS) and Windows both resolve
+    // `[[foo]]` to `Foo.md`, and the frontend resolver probes the filesystem with
+    // `get_file_info`, so on those platforms the link really does open this note.
+    // Matching case-sensitively would under-report on the two platforms most
+    // users are on.
+    let target = note_name.to_lowercase();
+    let mut results: Vec<BacklinkResult> = Vec::new();
+    let mut files_scanned = 0usize;
+
+    let read_dir = match std::fs::read_dir(&dir) {
+        Ok(r) => r,
+        Err(_) => return results, // unreadable folder: no backlinks, not an error
+    };
+
+    for entry in read_dir.flatten() {
+        if results.len() >= BACKLINK_MAX_RESULTS || files_scanned >= BACKLINK_MAX_FILES {
+            break;
+        }
+        let path = entry.path();
+        let file_type = match entry.file_type() {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        // Subdirectories are not descended into. See the doc comment above.
+        if !file_type.is_file() {
+            continue;
+        }
+        let file_name = match path.file_name().and_then(|n| n.to_str()) {
+            Some(n) => n,
+            None => continue,
+        };
+        // Same entry filter as `list_directory_files`: no dotfiles, markdown only.
+        if file_name.starts_with('.') {
+            continue;
+        }
+        let is_md = path
+            .extension()
+            .map(|e| e == "md" || e == "markdown")
+            .unwrap_or(false);
+        if !is_md {
+            continue;
+        }
+        // A note does not backlink to itself.
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_lowercase();
+        if stem == target {
+            continue;
+        }
+
+        files_scanned += 1;
+        if let Ok(meta) = entry.metadata() {
+            if meta.len() > BACKLINK_MAX_FILE_BYTES {
+                continue;
+            }
+        }
+        let content = match std::fs::read_to_string(&path) {
+            Ok(c) => c,
+            Err(_) => continue, // binary / non-UTF8: skip
+        };
+
+        let mut matches: Vec<BacklinkMatch> = Vec::new();
+        'lines: for (i, line) in content.lines().enumerate() {
+            for (link_target, alias) in wikilinks_in_line(line) {
+                if !links_to(link_target, &target) {
+                    continue;
+                }
+                let trimmed = line.trim();
+                // Char-boundary-safe truncation (byte slicing could panic on
+                // multibyte UTF-8).
+                let text = if trimmed.chars().count() > BACKLINK_SNIPPET_CHARS {
+                    let mut s: String = trimmed.chars().take(BACKLINK_SNIPPET_CHARS).collect();
+                    s.push('…');
+                    s
+                } else {
+                    trimmed.to_string()
+                };
+                let alias = alias
+                    .map(|a| a.trim().to_string())
+                    .filter(|a| !a.is_empty());
+                matches.push(BacklinkMatch {
+                    line: (i + 1) as u32,
+                    text,
+                    alias,
+                });
+                if matches.len() >= BACKLINK_MAX_MATCHES_PER_FILE {
+                    break 'lines;
+                }
+            }
+        }
+
+        if !matches.is_empty() {
+            results.push(BacklinkResult {
+                path: path.to_string_lossy().to_string(),
+                name: file_name.to_string(),
+                matches,
+            });
+        }
+    }
+
+    results.sort_by_key(|r| r.name.to_lowercase());
+    results
+}
+
+/// Does this wikilink target point at `target_lower` (already lowercased)?
+///
+/// Rejects anything the frontend resolver would refuse to follow (a path
+/// separator or a `..` segment): if the link would never open the note, it is not
+/// a backlink to it. Comparison is on the trimmed, lowercased target, so
+/// `[[ Foo ]]` and `[[foo]]` both count and `[[Foobar]]` does not.
+fn links_to(link_target: &str, target_lower: &str) -> bool {
+    let cleaned = link_target.trim();
+    if cleaned.is_empty()
+        || cleaned.contains('/')
+        || cleaned.contains('\\')
+        || cleaned.contains("..")
+    {
+        return false;
+    }
+    cleaned.to_lowercase() == target_lower
+}
+
+/// Extract every `[[target]]` / `[[target|alias]]` on one line, in order.
+/// Returns the raw (untrimmed) target and alias slices. A `[` or `]` inside the
+/// body disqualifies it, so a stray `[[[Foo]]` does not yield a `[Foo` target.
+fn wikilinks_in_line(line: &str) -> Vec<(&str, Option<&str>)> {
+    let mut out = Vec::new();
+    let mut rest = line;
+    while let Some(start) = rest.find("[[") {
+        let after = &rest[start + 2..];
+        let end = match after.find("]]") {
+            Some(e) => e,
+            None => break, // unterminated: nothing further on this line can close
+        };
+        let inner = &after[..end];
+        rest = &after[end + 2..];
+        if inner.contains('[') || inner.contains(']') {
+            continue;
+        }
+        match inner.split_once('|') {
+            Some((t, a)) => out.push((t, Some(a))),
+            None => out.push((inner, None)),
+        }
+    }
+    out
+}
+
 /// Strip any path components from a filename so it can't traverse outside the
 /// images directory. Rejects empty / dot-only names and names with separators,
 /// drive letters, or NUL bytes. Also enforces an extension whitelist so the
@@ -719,9 +929,11 @@ pub fn set_ai_key(key: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_eol, read_file, sanitize_image_name, save_file, search_markdown_tree,
-        validate_rel_path, Eol,
+        apply_eol, find_backlinks, read_file, sanitize_image_name, save_file, scan_backlinks,
+        search_markdown_tree, validate_rel_path, wikilinks_in_line, BacklinkResult, CommandError,
+        Eol,
     };
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn search_finds_matches_recursively_and_case_insensitively() {
@@ -924,5 +1136,183 @@ mod tests {
             let name = format!("img.{}", ext);
             assert!(sanitize_image_name(&name).is_ok(), "rejected {}", name);
         }
+    }
+
+    // === Backlinks ===
+
+    /// A scratch directory that deletes itself, so a failing assert cannot leave
+    /// litter behind for the next run to trip over. (Same shape as themes.rs's;
+    /// there is no `tempfile` dev-dependency and this does not warrant adding one.)
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "dumont-backlinks-test-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::SeqCst)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create temp dir");
+            Self(dir)
+        }
+
+        fn path(&self) -> std::path::PathBuf {
+            self.0.clone()
+        }
+
+        fn write(&self, name: &str, contents: &str) {
+            let target = self.0.join(name);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).expect("create fixture dir");
+            }
+            std::fs::write(target, contents).expect("write fixture");
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Every match in the scan, flattened to (file name, line, alias).
+    fn flatten(results: &[BacklinkResult]) -> Vec<(&str, u32, Option<&str>)> {
+        results
+            .iter()
+            .flat_map(|r| {
+                r.matches
+                    .iter()
+                    .map(move |m| (r.name.as_str(), m.line, m.alias.as_deref()))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn backlinks_find_plain_aliased_and_case_insensitive_links() {
+        let dir = TempDir::new();
+        dir.write("plain.md", "intro\nsee [[Foo]] for more");
+        dir.write("aliased.md", "see [[Foo|see this]] instead");
+        dir.write("lower.md", "a [[foo]] link");
+
+        let results = scan_backlinks(dir.path(), "Foo");
+
+        // Sorted by lowercased filename.
+        let names: Vec<&str> = results.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["aliased.md", "lower.md", "plain.md"]);
+
+        let flat = flatten(&results);
+        assert_eq!(
+            flat,
+            vec![
+                ("aliased.md", 1, Some("see this")),
+                ("lower.md", 1, None),
+                ("plain.md", 2, None),
+            ]
+        );
+
+        // The snippet is the whole (trimmed) line the link sits on.
+        let plain = results.iter().find(|r| r.name == "plain.md").unwrap();
+        assert_eq!(plain.matches[0].text, "see [[Foo]] for more");
+    }
+
+    #[test]
+    fn backlinks_reject_substring_and_pathy_targets() {
+        let dir = TempDir::new();
+        // A longer name that merely CONTAINS the target is a different note.
+        dir.write("substring.md", "[[Foobar]] and [[a Foo b]] and [[Fo]]");
+        // The resolver refuses any target with a separator or a `..`, so a link it
+        // would never follow is not a backlink.
+        dir.write("pathy.md", "[[sub/Foo]] [[sub\\Foo]] [[../Foo]]");
+        dir.write("real.md", "[[Foo]]");
+
+        let results = scan_backlinks(dir.path(), "Foo");
+
+        let names: Vec<&str> = results.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["real.md"]);
+    }
+
+    #[test]
+    fn backlinks_exclude_self_and_do_not_descend() {
+        let dir = TempDir::new();
+        // The note itself, linking to itself: not a backlink. Matched on the file
+        // STEM, case-insensitively, so `foo.md` is also the note when it is `Foo`.
+        dir.write("Foo.md", "I am [[Foo]], see also [[Foo|me]]");
+        // A subdirectory. Its `[[Foo]]` resolves to `sub/Foo.md`, not to this one.
+        dir.write("sub/nested.md", "[[Foo]]");
+        // A dotfile and a dot-directory are both skipped.
+        dir.write(".hidden.md", "[[Foo]]");
+        dir.write(".git/config.md", "[[Foo]]");
+        // Not markdown.
+        dir.write("notes.txt", "[[Foo]]");
+        dir.write("sibling.markdown", "[[Foo]]");
+
+        let results = scan_backlinks(dir.path(), "Foo");
+
+        let names: Vec<&str> = results.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["sibling.markdown"]);
+    }
+
+    #[test]
+    fn backlinks_report_every_link_on_a_line() {
+        let dir = TempDir::new();
+        dir.write("many.md", "[[Foo]] then [[Foo|second]] then [[Bar]]");
+
+        let results = scan_backlinks(dir.path(), "Foo");
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            flatten(&results),
+            vec![("many.md", 1, None), ("many.md", 1, Some("second"))]
+        );
+    }
+
+    #[test]
+    fn backlinks_command_validates_directory_and_empty_name() {
+        // Plain current-thread runtime: tokio's "fs" feature doesn't include the
+        // macros feature, so no #[tokio::test] here.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let dir = TempDir::new();
+            dir.write("a.md", "[[Foo]]");
+            let dir_str = dir.path().to_string_lossy().to_string();
+
+            // An empty note name is not an error, it just has no backlinks.
+            assert!(find_backlinks(dir_str.clone(), "  ".into())
+                .await
+                .unwrap()
+                .is_empty());
+
+            let hits = find_backlinks(dir_str, "Foo".into()).await.unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].name, "a.md");
+
+            // A directory that isn't one.
+            let missing = dir.path().join("nope").to_string_lossy().to_string();
+            assert!(matches!(
+                find_backlinks(missing, "Foo".into()).await,
+                Err(CommandError::FileNotFound(_))
+            ));
+        });
+    }
+
+    #[test]
+    fn wikilink_scanner_handles_edge_cases() {
+        assert!(wikilinks_in_line("no links here").is_empty());
+        assert_eq!(wikilinks_in_line("[[A]]"), vec![("A", None)]);
+        assert_eq!(wikilinks_in_line("[[A|b]]"), vec![("A", Some("b"))]);
+        // Unterminated: nothing on the line can close it.
+        assert!(wikilinks_in_line("[[A").is_empty());
+        // Brackets inside the body disqualify it.
+        assert!(wikilinks_in_line("[[[A]]").is_empty());
+        // Two on one line, second one aliased.
+        assert_eq!(
+            wikilinks_in_line("x [[A]] y [[B|c]] z"),
+            vec![("A", None), ("B", Some("c"))]
+        );
     }
 }

@@ -13,6 +13,8 @@ export interface ShortcutHandlers {
     toggleFullscreen: () => void;
     handleToggleFileExplorer: () => void;
     handleToggleTOC: () => void;
+    /** Toggle the backlinks panel (Ctrl+Shift+B). */
+    handleToggleBacklinks: () => void;
     openCheatsheet: () => void;
     openPalette: () => void;
     openSettings: () => void;
@@ -68,6 +70,14 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers) {
             if (e.ctrlKey && e.shiftKey && e.key === "O") {
                 e.preventDefault();
                 if (s.hasFile) s.handleToggleTOC();
+                return;
+            }
+            // Ctrl+Shift+B - Toggle the backlinks panel. Shift is what makes this
+            // safe to bind: the editor owns Mod-b (bold), and taking Ctrl+B here
+            // would silently break it.
+            if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.key === "b" || e.key === "B")) {
+                e.preventDefault();
+                if (s.hasFile) s.handleToggleBacklinks();
                 return;
             }
             // Ctrl+O - Open file (without Shift). Match both cases so CapsLock
