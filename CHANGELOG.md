@@ -45,6 +45,10 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **Pasting into a code block keeps the code as it was.** Code copied from
+  VS Code or a terminal was converted to Markdown inside a fence, losing its
+  indentation and adding escape characters. In code and in the properties
+  block, a paste is now plain text, with no link or table conversion.
 - **The slash menu no longer traps the arrow keys or opens in code.** Typing
   a path like ` /etc/hosts` left a hidden menu that swallowed the arrow keys
   and Escape. The menu also opened inside code blocks, where Enter could

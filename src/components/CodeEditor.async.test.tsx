@@ -78,6 +78,42 @@ function paste(view: EditorView, html: string, text: string) {
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 const nextFrame = () => act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))); });
 
+describe("paste into code or frontmatter", () => {
+    // VS Code puts text/html on the clipboard. Inside a fence that went through
+    // turndown, which lost the indentation and escaped Markdown characters.
+    it("inserts the plain text inside a fenced code block", async () => {
+        const { view } = setup({ content: "```\n\n```\n" });
+        await waitFor(() => expect(view()).toBeTruthy());
+        const v = view();
+        v.dispatch({ selection: { anchor: 4 } });
+        paste(v, "<pre><span>  if x:</span></pre>", "  if x:\n    y_*z*");
+        await flush();
+        expect(htmlToMarkdown).not.toHaveBeenCalled();
+        expect(v.state.doc.toString()).toBe("```\n  if x:\n    y_*z*\n```\n");
+    });
+
+    it("does not turn a URL into a link in the frontmatter", async () => {
+        const { view } = setup({ content: "---\nsource: \n---\nbody" });
+        await waitFor(() => expect(view()).toBeTruthy());
+        const v = view();
+        v.dispatch({ selection: { anchor: 12 } });
+        paste(v, "", "https://example.com/a");
+        await flush();
+        expect(v.state.doc.toString()).toBe("---\nsource: https://example.com/a\n---\nbody");
+    });
+
+    it("still converts HTML in prose", async () => {
+        vi.mocked(htmlToMarkdown).mockResolvedValue("**B**");
+        const { view } = setup({ content: "x" });
+        await waitFor(() => expect(view()).toBeTruthy());
+        const v = view();
+        v.dispatch({ selection: { anchor: 1 } });
+        paste(v, "<b>B</b>", "B");
+        await flush();
+        expect(v.state.doc.toString()).toBe("x**B**");
+    });
+});
+
 describe("HTML paste across its await", () => {
     it("lands where it was pasted even if the caret moved meanwhile", async () => {
         const conv = deferred<string>();

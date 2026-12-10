@@ -42,7 +42,7 @@ import type { Scroller } from "../utils/scrollSync";
 import { useTheme } from "../context/useTheme";
 import { ensureFontLoaded } from "../fonts";
 import { fontStack } from "../utils/appearanceOptions";
-import { CODE_NODES, isInSyntaxNode } from "../utils/syntaxContext";
+import { CODE_NODES, isInFrontmatter, isInSyntaxNode } from "../utils/syntaxContext";
 import { Minimap, MINIMAP_WIDTH } from "./Minimap";
 
 /** Below this editor-pane width the minimap is suppressed — it would take too
@@ -789,6 +789,12 @@ function CodeEditorImpl({
         }
         const cd = event.clipboardData;
         if (!cd) return false;
+        // In code or frontmatter the clipboard's text is wanted exactly as it is.
+        // VS Code and many terminals put text/html on the clipboard too, and
+        // turning that into Markdown lost the indentation, split lines into
+        // paragraphs and escaped characters; a URL became a link and a TSV a table.
+        const at = view.state.selection.main.from;
+        if (isInSyntaxNode(view.state, at, CODE_NODES) || isInFrontmatter(view.state, at)) return false;
         const html = cd.getData("text/html");
         const text = cd.getData("text/plain");
         const state = toEdState(view);
