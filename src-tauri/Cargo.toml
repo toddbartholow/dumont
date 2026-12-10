@@ -55,10 +55,12 @@ futures-util = "0.3"
 # Decodes the export path out of its request header (write_export_file). Already
 # in the lock file through reqwest's url dependency, so this adds no new crate.
 percent-encoding = "2"
-# OS keychain for the AI API key (SECURITY-01). Pure-Rust backends: Windows
-# Credential Manager, macOS Keychain, and Linux Secret Service (zbus + crypto-rust,
-# no system C libs needed at build time).
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+# OS keychain for the AI API key (SECURITY-01): keyring-core plus one store per
+# platform, wired up in keychain.rs. Not the `keyring` umbrella crate, whose own
+# docs steer apps away from it: it lists every store as an optional dependency,
+# and the lock file records optional dependencies, unmaintained zbus pieces
+# included, whether or not they are built.
+keyring-core = "1"
 # Dev-tooling bridge for UI automation (screenshots, DOM inspection) from
 # Claude Code's Tauri MCP server. Registered only in debug builds (lib.rs),
 # so release binaries never start its WebSocket server.
@@ -111,3 +113,16 @@ objc2-web-kit = "0.3"
 codegen-units = 1
 lto = true
 strip = true
+
+# The keychain store for each platform (keychain.rs). Linux talks to the Secret
+# Service through libdbus, which the build needs anyway (tao links it), with
+# pure-Rust session encryption.
+[target."cfg(target_os = \"macos\")".dependencies.apple-native-keyring-store]
+version = "1"
+# The login keychain. The crate builds nothing without a store feature chosen.
+features = ["keychain"]
+[target."cfg(windows)".dependencies.windows-native-keyring-store]
+version = "1"
+[target."cfg(all(unix, not(any(target_os = \"macos\", target_os = \"ios\", target_os = \"android\"))))".dependencies.dbus-secret-service-keyring-store]
+version = "1"
+features = ["crypto-rust"]

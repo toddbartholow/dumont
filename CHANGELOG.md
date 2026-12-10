@@ -43,6 +43,14 @@ divider is the upstream project's changelog, retained for provenance.
   `![](.env)` read that file, and an export would have embedded it in the
   HTML you share. Only PNG, JPEG, GIF, WebP, BMP and SVG files load now.
 
+### Changed
+
+- **The AI key is stored through keyring 4.** The keychain code moves from
+  the `keyring` 3 crate to `keyring-core` with one store per platform, which
+  drops a D-Bus library the app never used (and its unmaintained-crate
+  alerts) from the dependency list. A key saved by an earlier release is
+  found where it was.
+
 ### Fixed
 
 - **A slow file open no longer lands on top of what you did meanwhile.** If you
