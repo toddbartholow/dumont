@@ -42,6 +42,7 @@ import type { Scroller } from "../utils/scrollSync";
 import { useTheme } from "../context/useTheme";
 import { ensureFontLoaded } from "../fonts";
 import { fontStack } from "../utils/appearanceOptions";
+import { CODE_NODES, isInSyntaxNode } from "../utils/syntaxContext";
 import { Minimap, MINIMAP_WIDTH } from "./Minimap";
 
 /** Below this editor-pane width the minimap is suppressed — it would take too
@@ -690,6 +691,9 @@ function CodeEditorImpl({
             return;
         }
         if (head > 0 && doc.sliceString(head - 1, head) === "/") {
+            // A slash in code is a path or an operator, and Enter there must
+            // insert a newline, not a slash command.
+            if (isInSyntaxNode(view.state, head, CODE_NODES)) return;
             const line = doc.lineAt(head);
             const lineHead = doc.sliceString(line.from, head - 1);
             if (lineHead === "" || /^\s*$/.test(lineHead) || /\s$/.test(lineHead)) {

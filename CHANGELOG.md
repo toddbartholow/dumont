@@ -45,6 +45,10 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **The slash menu no longer traps the arrow keys or opens in code.** Typing
+  a path like ` /etc/hosts` left a hidden menu that swallowed the arrow keys
+  and Escape. The menu also opened inside code blocks, where Enter could
+  insert a command instead of a new line.
 - **Regex find matches line by line.** `^` and `$` matched only at the start
   and end of the whole document, so `^#` found just the first line's heading.
   Replacements also understand `$<name>`, `` $` ``, `$'` and two-digit groups.

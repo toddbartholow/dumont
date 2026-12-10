@@ -54,9 +54,16 @@ export function SlashMenu({ isOpen, position, query, onSelect, onClose }: SlashM
 
     useEffect(() => { setActiveIdx(0); }, [query, isOpen]);
 
+    // Only while the menu is on screen. With nothing matching (" /etc/hosts")
+    // it renders nothing, but this capture-phase handler still swallowed the
+    // arrows and Escape, and CodeMirror ignores an event that is already
+    // prevented, so the caret could not move.
+    const visible = isOpen && !!position && filtered.length > 0;
     useEffect(() => {
-        if (!isOpen) return;
+        if (!visible) return;
         const handler = (e: KeyboardEvent) => {
+            // The Enter that commits an IME composition is not a pick.
+            if (e.isComposing || e.keyCode === 229) return;
             if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setActiveIdx((i) => (i + 1) % filtered.length);
@@ -75,9 +82,9 @@ export function SlashMenu({ isOpen, position, query, onSelect, onClose }: SlashM
         };
         document.addEventListener("keydown", handler, true);
         return () => document.removeEventListener("keydown", handler, true);
-    }, [isOpen, activeIdx, filtered, onSelect, onClose]);
+    }, [visible, activeIdx, filtered, onSelect, onClose]);
 
-    if (!isOpen || !position || filtered.length === 0) return null;
+    if (!visible) return null;
 
     return (
         <div
