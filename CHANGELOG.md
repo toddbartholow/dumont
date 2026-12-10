@@ -45,6 +45,12 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **Regex find matches line by line.** `^` and `$` matched only at the start
+  and end of the whole document, so `^#` found just the first line's heading.
+  Replacements also understand `$<name>`, `` $` ``, `$'` and two-digit groups.
+- **Find without Match case lands on the right text in non-English
+  documents.** A letter like `İ` shifted every later match by one character,
+  so the selection and replacements landed slightly off.
 - **AI edits can delete text, and AI errors are shown.** An edit that removed
   text without replacing it was silently skipped. An error the AI service
   reported partway through a reply (common with OpenRouter) gave an empty
