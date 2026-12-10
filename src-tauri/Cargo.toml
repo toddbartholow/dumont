@@ -62,7 +62,7 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 # Dev-tooling bridge for UI automation (screenshots, DOM inspection) from
 # Claude Code's Tauri MCP server. Registered only in debug builds (lib.rs),
 # so release binaries never start its WebSocket server.
-tauri-plugin-mcp-bridge = "0.11"
+tauri-plugin-mcp-bridge = "0.13"
 
 # Auto-update from GitHub Releases (latest.json) + relaunch after install.
 # Desktop-only: the updater has no mobile implementation.
@@ -79,8 +79,8 @@ tauri-plugin-process = "2"
 # its native PrintToPdf (no OS print dialog). Versions track what wry/tauri
 # already resolve so we don't pull a second copy of the Windows bindings.
 [target."cfg(windows)".dependencies]
-webview2-com = "0.38"
-windows = "0.61"
+webview2-com = "0.39"
+windows = "0.62"
 
 # Same silent PDF export on macOS: an NSPrintOperation on the hidden WKWebView
 # with a save-to-URL job disposition writes the PDF with no dialogs. Versions
