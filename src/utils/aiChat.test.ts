@@ -63,8 +63,45 @@ describe("streamChat", () => {
     });
 });
 
+describe("streamChat and error payloads", () => {
+    // OpenRouter and other OpenAI-compatible servers report a failure after the
+    // 200 as an error frame. It was ignored, so the user got an empty reply.
+    it("rejects with the message of an SSE error frame", async () => {
+        streamResponse(200, [
+            'data: {"choices":[{"delta":{"content":"Par"}}]}\n',
+            'data: {"error":{"message":"Provider returned error","code":502}}\n',
+        ]);
+        await expect(streamChat(messages, cfg)).rejects.toThrow("AI request failed: Provider returned error");
+    });
+
+    it("accepts a bare string error", async () => {
+        streamResponse(200, ['data: {"error":"model overloaded"}\n']);
+        await expect(streamChat(messages, cfg)).rejects.toThrow("AI request failed: model overloaded");
+    });
+
+    it("rejects a non-streamed body that is an error", async () => {
+        streamResponse(200, [JSON.stringify({ error: { message: "quota exceeded" } })]);
+        await expect(streamChat(messages, cfg)).rejects.toThrow("AI request failed: quota exceeded");
+    });
+});
+
 describe("parseEdits", () => {
     const block = (s: string, r: string) => `<<<<<<< SEARCH\n${s}\n=======\n${r}\n>>>>>>> REPLACE`;
+
+    // A deletion has nothing between the two markers. The regex required a
+    // line there, so the block did not parse and the deletion was dropped.
+    it("applies a block whose REPLACE half is empty", () => {
+        const resp = "<<<<<<< SEARCH\nDelete me.\n=======\n>>>>>>> REPLACE";
+        const res = parseEdits(resp, "Keep.\nDelete me.\nAlso keep.\n");
+        expect(res).toMatchObject({ hasEdits: true, applied: 1, failed: 0 });
+        expect(res.proposedDoc).toBe("Keep.\nAlso keep.\n");
+        expect(res.explanation).toBe("");
+    });
+
+    it("deletes text inside a line without touching the line break", () => {
+        const resp = "<<<<<<< SEARCH\n very\n=======\n>>>>>>> REPLACE";
+        expect(parseEdits(resp, "a very good line\nnext\n").proposedDoc).toBe("a good line\nnext\n");
+    });
 
     it("applies a single SEARCH/REPLACE block", () => {
         const doc = "# Title\n\nHello world.\n";

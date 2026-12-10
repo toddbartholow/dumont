@@ -45,6 +45,10 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **AI edits can delete text, and AI errors are shown.** An edit that removed
+  text without replacing it was silently skipped. An error the AI service
+  reported partway through a reply (common with OpenRouter) gave an empty
+  reply and no message; it now shows the service's error.
 - **Exports and copies show task checkboxes as they are now.** A task you
   ticked in the reader, or changed from `[ ]` to `[x]` in the source, came out
   in its original state in HTML, PDF and Word exports and when copied.
