@@ -487,7 +487,13 @@ function AppContent() {
     tabsRef.current = next;
     setTabs(next);
   }, []);
+  // Counts every change of the tab in front. A file read that comes back to find it moved
+  // (the user switched tabs, opened another file or started a note while the disk was slow)
+  // must not pull them back or replace the buffer they are now in. See loadFileDirect.
+  const activeSeqRef = useRef(0);
+  const loadingCountRef = useRef(0);
   const setActiveTab = useCallback((id: string | null) => {
+    activeSeqRef.current += 1;
     activeTabIdRef.current = id;
     setActiveTabId(id);
   }, []);
@@ -584,12 +590,32 @@ function AppContent() {
   // land on a buffer the user typed into during it. Resolves to whether the file was installed.
   const loadFileDirect = useCallback(async (path: string, stillWanted?: () => boolean): Promise<boolean> => {
     const outgoing = filePathRef.current;
+    const seq = activeSeqRef.current;
     // Preserve the file we're leaving in its tab before overwriting live state.
     snapshotActiveTab();
+    loadingCountRef.current += 1;
     setIsLoading(true);
     try {
       const fileData = await invoke<FileData>("read_file", { path });
       if (stillWanted && !stillWanted()) return false;
+      // Another tab came to the front while the read was out. Taking over now would yank the
+      // user back and replace whatever is in front with this file, so the file opens behind
+      // it instead. A file that already has a tab is left alone: refreshing that tab is the
+      // external-change check's job, and it knows whether the tab holds edits.
+      if (activeSeqRef.current !== seq) {
+        if (findTabByPath(tabsRef.current, fileData.path)) return false;
+        addRecentFile(fileData.path, fileData.name);
+        void pushRecentsToMenu();
+        commitTabs([...tabsRef.current, {
+          id: newTabId(), filePath: fileData.path, fileName: fileData.name,
+          content: fileData.content, originalContent: fileData.content,
+          fileSize: fileData.size, knownMtime: fileData.modified ?? 0,
+        }]);
+        return true;
+      }
+      // Snapshot again: the snapshot above is from before the read, and anything typed into
+      // the outgoing file while it was out would go with the buffer about to be replaced.
+      if (filePathRef.current !== fileData.path) snapshotActiveTab();
       // A pending AI or history review is a diff over the buffer it was made from, and
       // that buffer is about to be replaced. applyTabToLive and handleNewFile already
       // dropped it; this path did not, so opening a file left the previous file's
@@ -645,7 +671,9 @@ function AppContent() {
       showToast(msg || "Failed to open file", "error");
       return false;
     } finally {
-      setIsLoading(false);
+      // Two opens can overlap, and the first to finish must not end the other's spinner.
+      loadingCountRef.current -= 1;
+      if (loadingCountRef.current === 0) setIsLoading(false);
     }
   }, [showToast, snapshotActiveTab, commitTabs, setActiveTab, newTabId, bumpDocSwap, setMode, pushRecentsToMenu]);
 

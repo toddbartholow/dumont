@@ -45,6 +45,10 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **A slow file open no longer lands on top of what you did meanwhile.** If you
+  switched tabs while a file was still loading, it pulled you back and
+  replaced the tab you were in; now it opens behind it. Text typed into the
+  previous file during the load is kept too.
 - **Diagrams in a PDF are drawn for white paper.** With a dark theme, Mermaid
   diagrams were copied into the PDF in their dark-theme colors, light lines
   and text that almost vanished on the page. They are now redrawn in the
