@@ -94,6 +94,45 @@ describe("CommandPalette", () => {
     // thing that can tell a screen reader which row the arrow keys are on. Without
     // it, arrowing the results announced nothing and Enter ran a command the user
     // had never been told about.
+    // Rows are drawn section by section, but Enter indexed the score order. A
+    // query whose matches interleave sections ran a command other than the
+    // highlighted one.
+    it("runs the highlighted row when a query's matches interleave sections", () => {
+        const items: PaletteCommand[] = [
+            { id: "open", label: "Open File", section: "File", run: vi.fn() },
+            { id: "theme", label: "Open Theme Picker", section: "View", run: vi.fn() },
+            { id: "reopen", label: "Reopen Closed Tab", section: "File", run: vi.fn() },
+        ];
+        const { rows } = setup(items);
+        const input = screen.getByLabelText("Search commands");
+        fireEvent.change(input, { target: { value: "open" } });
+
+        // File groups first, so the second row drawn is Reopen, not Open Theme.
+        expect(rows().map((r) => r.textContent)).toEqual([
+            expect.stringContaining("Open File"),
+            expect.stringContaining("Reopen Closed Tab"),
+            expect.stringContaining("Open Theme Picker"),
+        ]);
+
+        fireEvent.keyDown(input, { key: "ArrowDown" });
+        expect(rows()[1]).toHaveAttribute("aria-selected", "true");
+        expect(input).toHaveAttribute("aria-activedescendant", rows()[1].id);
+        fireEvent.keyDown(input, { key: "Enter" });
+        expect(items[2].run).toHaveBeenCalledTimes(1);
+        expect(items[1].run).not.toHaveBeenCalled();
+    });
+
+    it("does not run a command on the Enter that ends an IME composition", () => {
+        const run = vi.fn();
+        setup([{ id: "only", label: "Only Command", section: "File", run }]);
+        const input = screen.getByLabelText("Search commands");
+        fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+        fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+        expect(run).not.toHaveBeenCalled();
+        fireEvent.keyDown(input, { key: "Enter" });
+        expect(run).toHaveBeenCalledTimes(1);
+    });
+
     it("points the search box at the row the cursor is on", () => {
         const { rows } = setup();
         const input = screen.getByLabelText("Search commands");

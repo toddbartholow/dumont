@@ -23,13 +23,8 @@ import { resolveRelativePath } from "../utils/resolveRelativePath";
 import { createLocalImageCache } from "../utils/localImageCache";
 import { isRasterDataImage } from "../utils/imageSources";
 import { writeCleanSelection } from "../utils/previewCopy";
-
-// Detect KaTeX-style math so we only load the heavy katex bundle when needed.
-// $$...$$ for block math, $...$ for inline math (not preceded/followed by digit
-// to avoid false positives like "$5 and $10"). Also matches chemistry blocks
-// written as \ce{...} / \pu{...} so people can use mhchem without explicit $$.
-const MATH_DETECTION_REGEX = /(\$\$[\s\S]+?\$\$)|((?:^|[^\d$])\$[^\s$][^\n$]*?[^\s$]\$(?!\d))|(\\ce\{)|(\\pu\{)/m;
-const hasMath = (s: string): boolean => MATH_DETECTION_REGEX.test(s);
+import { hasMath } from "../utils/mathDetection";
+import { isImeComposing } from "../utils/ime";
 
 // rehype-highlight config. `detect: false` is the library default — pinned here
 // explicitly so a future default change can't silently turn full-language
@@ -175,6 +170,11 @@ const loadMathPlugins = (): Promise<PluginPair> => {
     ]).then(([rm, rk]) => {
         mathPluginsCache = { remark: rm.default, rehype: rk.default };
         return mathPluginsCache;
+    }, (err) => {
+        // Forget a failed load, so the next document with math tries again
+        // instead of reusing one rejected promise for the rest of the session.
+        mathLoadPromise = null;
+        throw err;
     });
     return mathLoadPromise;
 };
@@ -492,6 +492,7 @@ function FrontmatterCard({
                             type="text"
                             placeholder="+ add"
                             onKeyDown={(e) => {
+                                if (isImeComposing(e)) return;
                                 if (e.key === "Enter") {
                                     const val = e.currentTarget.value.trim();
                                     if (val) {
@@ -985,9 +986,13 @@ function MarkdownPreviewImpl({
         if (mathPlugins) return;
         if (!hasMath(renderBody)) return;
         let cancelled = false;
-        loadMathPlugins().then((p) => {
-            if (!cancelled) setMathPlugins(p);
-        });
+        loadMathPlugins().then(
+            (p) => {
+                if (!cancelled) setMathPlugins(p);
+            },
+            // The chunk failed to load: the math stays literal text.
+            (err) => console.error("Failed to load math rendering:", err),
+        );
         return () => { cancelled = true; };
     }, [renderBody, mathPlugins]);
 

@@ -9,6 +9,8 @@
  * here so every surface shows the same number (STATS-01).
  */
 
+import { matchFrontmatter } from "./frontmatter";
+
 export interface DocumentStats {
     chars: number;
     charsNoSpaces: number;
@@ -23,7 +25,12 @@ export interface DocumentStats {
     readingTimeMin: number;
 }
 
-const stripFrontmatter = (s: string): string => s.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+// The reader's own test, so a document that opens with a horizontal rule
+// counts the words the reader shows.
+const stripFrontmatter = (s: string): string => {
+    const m = matchFrontmatter(s);
+    return m ? s.slice(m[0].length) : s;
+};
 const stripInlineCode = (s: string): string => s.replace(/`[^`\n]*`/g, "");
 
 /**

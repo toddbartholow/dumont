@@ -39,9 +39,74 @@ divider is the upstream project's changelog, retained for provenance.
   published advisories (RUSTSEC-2026-0429, -0545, -0548). Tauri moves to 2.13
   and the updater plugin to 2.14, which uses `zip` 9. The same update takes
   `serde_json`, `cookie` and `url` past their own advisories.
+- **Images in a document load only from image files.** `![](notes.txt)` or
+  `![](.env)` read that file, and an export would have embedded it in the
+  HTML you share. Only PNG, JPEG, GIF, WebP, BMP and SVG files load now.
 
 ### Fixed
 
+- **A slow file open no longer lands on top of what you did meanwhile.** If you
+  switched tabs while a file was still loading, it pulled you back and
+  replaced the tab you were in; now it opens behind it. Text typed into the
+  previous file during the load is kept too.
+- **Diagrams in a PDF are drawn for white paper.** With a dark theme, Mermaid
+  diagrams were copied into the PDF in their dark-theme colors, light lines
+  and text that almost vanished on the page. They are now redrawn in the
+  light style for PDF and print.
+- **Typing Chinese, Japanese or Korean no longer triggers Enter actions.** The
+  Enter that confirms a composition ran the highlighted palette command,
+  jumped the find bar, sent a half-typed AI prompt or picked a slash
+  command. Those fields now wait until the composition is finished.
+- **Keyboard shortcuts work on non-Latin keyboard layouts.** With a Russian,
+  Greek, Hebrew, Arabic or similar layout, Ctrl+S, Ctrl+O, Ctrl+N, the
+  palette, Ctrl+1 to 9 and the other letter shortcuts did nothing on Windows
+  and Linux. They now follow the physical key.
+- **Editing keys behave inside code blocks and tables.** In a code block,
+  Enter no longer continues lines that look like list items or quotes, and
+  Tab indents instead of jumping table cells. In tables, Tab skips over
+  escaped `\|` pipes and lands at the start of cells without padding.
+  Shift+Tab removes a single leading space or tab. Ctrl+/ and the toolbar's
+  list and quote buttons work at the very start of a line and on several
+  selected lines at once.
+- **Pasting into a code block keeps the code as it was.** Code copied from
+  VS Code or a terminal was converted to Markdown inside a fence, losing its
+  indentation and adding escape characters. In code and in the properties
+  block, a paste is now plain text, with no link or table conversion.
+- **The slash menu no longer traps the arrow keys or opens in code.** Typing
+  a path like ` /etc/hosts` left a hidden menu that swallowed the arrow keys
+  and Escape. The menu also opened inside code blocks, where Enter could
+  insert a command instead of a new line.
+- **Regex find matches line by line.** `^` and `$` matched only at the start
+  and end of the whole document, so `^#` found just the first line's heading.
+  Replacements also understand `$<name>`, `` $` ``, `$'` and two-digit groups.
+- **Find without Match case lands on the right text in non-English
+  documents.** A letter like `İ` shifted every later match by one character,
+  so the selection and replacements landed slightly off.
+- **AI edits can delete text, and AI errors are shown.** An edit that removed
+  text without replacing it was silently skipped. An error the AI service
+  reported partway through a reply (common with OpenRouter) gave an empty
+  reply and no message; it now shows the service's error.
+- **Exports and copies show task checkboxes as they are now.** A task you
+  ticked in the reader, or changed from `[ ]` to `[x]` in the source, came out
+  in its original state in HTML, PDF and Word exports and when copied.
+- **A note that starts with a horizontal rule shows all its text.** If the
+  note began with `---` and had another `---` further down, everything
+  between them was taken for properties and disappeared behind an empty
+  Properties card. Properties now have to look like properties, and YAML's
+  `...` closing line is accepted too.
+- **Single-letter math renders.** A document whose only math was something
+  like `$x$`, or a ```` ```math ```` block, showed the dollar signs and
+  source as plain text.
+- **Typing with the find bar open no longer jumps to a match.** An edit
+  above a match moved it, and the find bar selected it again, so the next
+  key you typed replaced the match. Only searching, Enter and Replace move
+  the cursor now.
+- **Enter in the command palette runs the highlighted command.** Results are
+  grouped by section, but Enter picked by score, so a search whose matches
+  spanned sections could run a different command than the one shown.
+- **Exports keep their local images.** HTML, PDF and Word exports were
+  meant to embed images from your folder, but the app's security policy
+  blocked the step that reads them, so exported files showed broken images.
 - **The last session reopens every tab again.** At launch the app saved an
   empty session over the real one before reading it back, so only the single
   last file came back.

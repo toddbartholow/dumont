@@ -81,7 +81,7 @@ describe("FindReplaceBar focus ownership", () => {
  * Rendering it directly (rather than through CodeEditor) is the point: nothing in the
  * suite had ever rendered this component CLOSED, which is exactly why the bug survived.
  */
-describe("a closed FindReplaceBar", () => {
+describe("FindReplaceBar and the caret", () => {
     const props = (over: Partial<React.ComponentProps<typeof FindReplaceBar>> = {}) => ({
         isOpen: true,
         content: "hello world hello",
@@ -115,6 +115,32 @@ describe("a closed FindReplaceBar", () => {
         await new Promise((r) => setTimeout(r, DEBOUNCE_MS * 4));
 
         expect(onJumpTo).not.toHaveBeenCalled();
+    });
+
+    // With the bar OPEN and focus in the editor, an edit before a match shifted
+    // its offset, the re-search changed the result set, and the auto-jump
+    // selected the match under the caret, so the next keystroke overwrote it.
+    it("does not move the caret when the document is edited while it is open", async () => {
+        const onJumpTo = vi.fn();
+        const p = props({ onJumpTo });
+        const { rerender } = render(<FindReplaceBar {...p} />);
+
+        const input = screen.getByLabelText<HTMLInputElement>("Find text");
+        fireEvent.change(input, { target: { value: "hello" } });
+        await waitFor(() => expect(onJumpTo).toHaveBeenCalled(), { timeout: DEBOUNCE_MS * 20 });
+
+        onJumpTo.mockClear();
+        rerender(<FindReplaceBar {...p} content="Xhello world hello" />);
+        rerender(<FindReplaceBar {...p} content="XYhello world hello" />);
+        await screen.findByText("1 of 2", undefined, { timeout: DEBOUNCE_MS * 20 });
+        await new Promise((r) => setTimeout(r, DEBOUNCE_MS * 3));
+        expect(onJumpTo).not.toHaveBeenCalled();
+
+        // Asking for the next match still moves there, in the edited text.
+        fireEvent.keyDown(input, { key: "Enter" });
+        await waitFor(() => expect(onJumpTo).toHaveBeenCalledWith(14, 19), {
+            timeout: DEBOUNCE_MS * 20,
+        });
     });
 
     it("still works normally once it is reopened", async () => {

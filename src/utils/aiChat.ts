@@ -30,6 +30,20 @@ function mapHttpError(status: number, body: string): string {
     return detail ? `${msg}\n${detail}` : msg;
 }
 
+/**
+ * The message of an `{"error": ...}` payload, or null. OpenRouter and other
+ * OpenAI-compatible servers report a failure that happens after the 200 (an
+ * upstream provider error, a moderation stop) as an SSE frame or body of this
+ * shape. Ignoring it turned the failure into an empty reply with no error.
+ */
+function errorMessage(json: unknown): string | null {
+    const err = (json as { error?: unknown } | null)?.error;
+    if (err === undefined || err === null || err === false) return null;
+    if (typeof err === "string") return err;
+    const message = (err as { message?: unknown }).message;
+    return typeof message === "string" ? message : JSON.stringify(err);
+}
+
 /** Pull assistant text from a non-streamed completion (OpenAI or Ollama shape). */
 function extractContent(data: unknown): string {
     const d = data as { choices?: Array<{ message?: { content?: string } }>; message?: { content?: string } };
@@ -57,6 +71,9 @@ export async function streamChat(
     // An endpoint that ignores `stream: true` sends one ordinary completion, and this is
     // where it is read from: aiFetch does not keep a copy when we consume the chunks.
     let raw = "";
+    // The first error frame. Kept rather than thrown, because the parser runs
+    // inside aiFetch's chunk callback; it is thrown once the stream is done.
+    let streamError: string | null = null;
 
     const parseSseLine = (line: string) => {
         const trimmed = line.trim();
@@ -64,15 +81,22 @@ export async function streamChat(
         sawDataLine = true;
         const payload = trimmed.slice(5).trim();
         if (payload === "[DONE]") return;
+        let json: unknown;
         try {
-            const json = JSON.parse(payload);
-            const delta: string = json?.choices?.[0]?.delta?.content ?? "";
-            if (delta) {
-                full += delta;
-                opts.onToken?.(delta);
-            }
+            json = JSON.parse(payload);
         } catch {
             /* partial JSON across chunk boundary — completed on next read */
+            return;
+        }
+        const error = errorMessage(json);
+        if (error !== null) {
+            streamError ??= error;
+            return;
+        }
+        const delta: string = (json as { choices?: Array<{ delta?: { content?: string } }> })?.choices?.[0]?.delta?.content ?? "";
+        if (delta) {
+            full += delta;
+            opts.onToken?.(delta);
         }
     };
 
@@ -135,11 +159,14 @@ export async function streamChat(
         } catch {
             return full; // not SSE and not JSON — nothing usable
         }
+        const error = errorMessage(data);
+        if (error !== null) throw new Error(`AI request failed: ${error}`);
         const content = extractContent(data);
         if (content) opts.onToken?.(content);
         return content;
     }
 
+    if (streamError !== null) throw new Error(`AI request failed: ${streamError}`);
     return full;
 }
 
@@ -224,7 +251,9 @@ export interface EditResult {
     hasEdits: boolean;
 }
 
-const EDIT_BLOCK_RE = /<<<<<<<[ \t]*SEARCH[ \t]*\r?\n([\s\S]*?)\r?\n=======[ \t]*\r?\n([\s\S]*?)\r?\n>>>>>>>[ \t]*REPLACE/g;
+// The REPLACE half may be empty: a deletion puts `>>>>>>> REPLACE` straight
+// after the `=======` line, and requiring a line between them dropped it.
+const EDIT_BLOCK_RE = /<<<<<<<[ \t]*SEARCH[ \t]*\r?\n([\s\S]*?)\r?\n=======[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?>>>>>>>[ \t]*REPLACE/g;
 
 /**
  * Parse SEARCH/REPLACE blocks out of an agent response and apply them to the
@@ -236,7 +265,7 @@ export function parseEdits(response: string, currentDoc: string): EditResult {
     EDIT_BLOCK_RE.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = EDIT_BLOCK_RE.exec(response)) !== null) {
-        blocks.push([m[1], m[2]]);
+        blocks.push([m[1], m[2] ?? ""]);
     }
 
     let doc = currentDoc;
@@ -245,7 +274,14 @@ export function parseEdits(response: string, currentDoc: string): EditResult {
     for (const [search, replace] of blocks) {
         const idx = doc.indexOf(search);
         if (idx === -1) { failed++; continue; }
-        doc = doc.slice(0, idx) + replace + doc.slice(idx + search.length);
+        let end = idx + search.length;
+        // Deleting whole lines takes their line break too, rather than leaving
+        // an empty line where they were.
+        if (replace === "" && (idx === 0 || doc[idx - 1] === "\n")) {
+            if (doc.startsWith("\r\n", end)) end += 2;
+            else if (doc[end] === "\n") end += 1;
+        }
+        doc = doc.slice(0, idx) + replace + doc.slice(end);
         applied++;
     }
 

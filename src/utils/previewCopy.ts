@@ -14,6 +14,29 @@
  */
 const CONTROL_SELECTOR = "button, .material-symbols-outlined, [data-copy-exclude]";
 
+/**
+ * Write each checkbox's live state back into its `checked` attribute, on a
+ * DETACHED copy. A task box ticked in the reader (or re-rendered after `[ ]`
+ * became `[x]` in the source) changes only the `.checked` property: React 19
+ * leaves the attribute as it was at mount, and innerHTML serializes attributes,
+ * so exports and copies showed every task as it was when the document opened.
+ * A clone keeps each box's live state, so syncing the clone gets it right
+ * without touching the DOM React owns.
+ */
+export function syncCheckedAttributes(root: ParentNode): void {
+    root.querySelectorAll<HTMLInputElement>('input[type="checkbox"], input[type="radio"]').forEach((box) => {
+        if (box.checked) box.setAttribute("checked", "");
+        else box.removeAttribute("checked");
+    });
+}
+
+/** innerHTML of `el` with every checkbox serialized in its current state. */
+export function liveInnerHtml(el: Element): string {
+    const clone = el.cloneNode(true) as Element;
+    syncCheckedAttributes(clone);
+    return clone.innerHTML;
+}
+
 export function selectionFragment(range: Range, root: Element): HTMLElement {
     const fragment = range.cloneContents();
     fragment.querySelectorAll(CONTROL_SELECTOR).forEach((el) => el.remove());
@@ -57,6 +80,7 @@ export function writeCleanSelection(selection: Selection | null, root: Element, 
     const range = selection.getRangeAt(0);
     if (!root.contains(range.commonAncestorContainer)) return false;
     const container = selectionFragment(range, root);
+    syncCheckedAttributes(container);
     const html = container.innerHTML;
     const text = fragmentText(container);
     data.setData("text/html", html);

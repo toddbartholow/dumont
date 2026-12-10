@@ -151,3 +151,19 @@ describe("AIPanel reply links and images never navigate the app", () => {
         expect(openUrl).toHaveBeenCalledWith("https://evil.test/");
     });
 });
+
+// The Enter that commits a Chinese, Japanese or Korean composition reaches
+// keydown, and sent the half-typed prompt.
+describe("AIPanel and IME composition", () => {
+    it("does not send on the Enter that ends a composition", () => {
+        render(<AIPanel {...props({ documentId: "a", note: "x" })} />);
+        const box = screen.getByRole("textbox");
+        fireEvent.change(box, { target: { value: "你好" } });
+        fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+        fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+        expect(streamChat).not.toHaveBeenCalled();
+
+        fireEvent.keyDown(box, { key: "Enter" });
+        expect(streamChat).toHaveBeenCalledTimes(1);
+    });
+});

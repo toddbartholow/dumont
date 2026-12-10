@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { selectionFragment, writeCleanSelection } from "./previewCopy";
+import { liveInnerHtml, selectionFragment, writeCleanSelection } from "./previewCopy";
 
 function mount(html: string) {
     const root = document.createElement("div");
@@ -79,5 +79,38 @@ describe("preview copy", () => {
         expect(writeCleanSelection(window.getSelection(), root, dt)).toBe(false);
         expect(writeCleanSelection(null, root, dt)).toBe(false);
         expect(data.size).toBe(0);
+    });
+});
+
+// Ticking a task changes only the checkbox's .checked property. innerHTML
+// serializes the attribute, which React leaves at its mount-time value, so
+// exports and copies showed every task as it was when the document opened.
+describe("task checkboxes are serialized in their current state", () => {
+    const TASKS = '<ul><li><input type="checkbox" checked="">Done</li><li><input type="checkbox">Todo</li></ul>';
+
+    it("in the export HTML", () => {
+        const root = mount(TASKS);
+        const [done, todo] = Array.from(root.querySelectorAll("input"));
+        done.checked = false;
+        todo.checked = true;
+
+        const out = document.createElement("div");
+        out.innerHTML = liveInnerHtml(root);
+        const [outDone, outTodo] = Array.from(out.querySelectorAll("input"));
+        expect(outDone.hasAttribute("checked")).toBe(false);
+        expect(outTodo.hasAttribute("checked")).toBe(true);
+
+        // The live DOM, which React owns, is left alone.
+        expect(done.hasAttribute("checked")).toBe(true);
+        expect(todo.hasAttribute("checked")).toBe(false);
+    });
+
+    it("in a copied selection", () => {
+        const root = mount(TASKS);
+        root.querySelectorAll("input")[1].checked = true;
+        const { data, dt } = transfer();
+        expect(writeCleanSelection(selectContents(root.querySelector("ul")!), root, dt)).toBe(true);
+        const html = data.get("text/html")!;
+        expect(html.match(/checked/g)?.length).toBe(2);
     });
 });

@@ -28,7 +28,32 @@ export interface FrontmatterResult {
     hasFrontmatter: boolean;
 }
 
-const FM_REGEX = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
+// Closed by `---` or YAML's `...` end-of-document marker, on a line of its own.
+const FM_REGEX = /^---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
+
+/**
+ * Whether the lines between the fences read as YAML: keys, indented or list
+ * continuation lines, comments and blank lines only. A document that opens with
+ * a horizontal rule and has another `---` further down matches the fences too,
+ * and treating it as frontmatter made every line between them vanish from the
+ * reader behind an empty Properties card. One line of prose rules that out.
+ */
+function looksLikeYaml(yaml: string): boolean {
+    for (const line of yaml.split(/\r?\n/)) {
+        const t = line.trim();
+        if (!t || t.startsWith("#")) continue;
+        if (/^[^\s:#][^:]*:(\s|$)/.test(line)) continue;
+        if (/^\s/.test(line) || t === "-" || t.startsWith("- ")) continue;
+        return false;
+    }
+    return true;
+}
+
+/** The frontmatter block at the start of `source`, or null if it has none. */
+export function matchFrontmatter(source: string): RegExpMatchArray | null {
+    const match = source.match(FM_REGEX);
+    return match && looksLikeYaml(match[1]) ? match : null;
+}
 
 const stripQuotes = (s: string): string => {
     const t = s.trim();
@@ -220,7 +245,7 @@ function scanEntries(lines: string[]): Entry[] {
 }
 
 export function parseFrontmatter(source: string): FrontmatterResult {
-    const match = source.match(FM_REGEX);
+    const match = matchFrontmatter(source);
     if (!match) {
         return { body: source, data: {}, hasFrontmatter: false };
     }
@@ -356,7 +381,7 @@ function rewriteEntry(e: Entry, v: FrontmatterValue, lines: string[]): string[] 
  * source is left as it was: comments, blank lines, quoting, key order, the body.
  */
 export function updateFrontmatter(source: string, next: Record<string, FrontmatterValue>): string {
-    const match = source.match(FM_REGEX);
+    const match = matchFrontmatter(source);
     if (!match) {
         return Object.keys(next).length > 0 ? serializeFrontmatter(next, source) : source;
     }

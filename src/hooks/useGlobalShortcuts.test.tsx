@@ -430,3 +430,51 @@ describe("useGlobalShortcuts tab chords per platform", () => {
         expect(h.gotoTab).toHaveBeenCalledWith(0);
     });
 });
+
+// On a Russian, Greek, Hebrew or Arabic layout, Ctrl+S reports e.key === "ы"
+// (or the like), so none of the letter shortcuts fired. The physical key in
+// e.code is used instead whenever the reported key is not ASCII.
+describe("useGlobalShortcuts on a non-Latin keyboard layout", () => {
+    let h: ShortcutHandlers;
+    beforeEach(() => {
+        h = makeHandlers({ gotoTab: vi.fn() });
+        render(<Harness handlers={h} />);
+    });
+
+    it("Ctrl+S saves when the layout reports a Cyrillic letter", () => {
+        expect(press({ key: "ы", code: "KeyS", ctrlKey: true }).defaultPrevented).toBe(true);
+        expect(h.handleSaveFile).toHaveBeenCalledTimes(1);
+    });
+
+    it("Ctrl+Shift+S is still Save As", () => {
+        press({ key: "Ы", code: "KeyS", ctrlKey: true, shiftKey: true });
+        expect(h.handleSaveAs).toHaveBeenCalledTimes(1);
+        expect(h.handleSaveFile).not.toHaveBeenCalled();
+    });
+
+    it("Ctrl+O, Ctrl+N and the palette work from their physical keys", () => {
+        press({ key: "щ", code: "KeyO", ctrlKey: true });
+        press({ key: "т", code: "KeyN", ctrlKey: true });
+        press({ key: "з", code: "KeyP", ctrlKey: true });
+        expect(h.handleOpenFile).toHaveBeenCalledTimes(1);
+        expect(h.handleNewFile).toHaveBeenCalledTimes(1);
+        expect(h.openPalette).toHaveBeenCalledTimes(1);
+    });
+
+    it("Ctrl+digit jumps to a tab when the digit row types something else", () => {
+        // The French AZERTY digit row types "é" on the 2 key without Shift.
+        press({ key: "é", code: "Digit2", ctrlKey: true });
+        expect(h.gotoTab).toHaveBeenCalledWith(1);
+    });
+
+    it("keeps a Latin layout's own mapping (Dvorak: physical S types o)", () => {
+        press({ key: "o", code: "KeyS", ctrlKey: true });
+        expect(h.handleOpenFile).toHaveBeenCalledTimes(1);
+        expect(h.handleSaveFile).not.toHaveBeenCalled();
+    });
+
+    it("ignores the physical key when no modifier is held", () => {
+        press({ key: "ы", code: "KeyS" });
+        expect(h.handleSaveFile).not.toHaveBeenCalled();
+    });
+});

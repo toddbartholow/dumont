@@ -1132,9 +1132,34 @@ fn validate_rel_path(rel: &str) -> Result<(), CommandError> {
 /// `tauri::ipc::Response` so large images skip JSON-array serialization.
 #[tauri::command]
 pub async fn read_image_file(base_dir: String, rel_path: String) -> Result<Response, CommandError> {
-    validate_rel_path(&rel_path)?;
-    let base = PathBuf::from(&base_dir);
-    let full = base.join(&rel_path);
+    let data = read_image_file_inner(&base_dir, &rel_path).await?;
+    Ok(Response::new(data))
+}
+
+/// Refuse anything that is not one of the image types the reader can show. The
+/// containment check alone still let `![](notes.txt)` or `![](.env)` read any
+/// file in the document folder, and an export then inlined its bytes as a data
+/// URI in the HTML the user shares.
+fn validate_image_extension(path: &std::path::Path) -> Result<(), CommandError> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ALLOWED_IMAGE_EXTS.contains(&ext.as_str()) {
+        Ok(())
+    } else {
+        Err(CommandError::ReadError(format!(
+            "Not an image file: '.{ext}'"
+        )))
+    }
+}
+
+async fn read_image_file_inner(base_dir: &str, rel_path: &str) -> Result<Vec<u8>, CommandError> {
+    validate_rel_path(rel_path)?;
+    validate_image_extension(std::path::Path::new(rel_path))?;
+    let base = PathBuf::from(base_dir);
+    let full = base.join(rel_path);
 
     let metadata = tokio::fs::metadata(&full)
         .await
@@ -1160,11 +1185,12 @@ pub async fn read_image_file(base_dir: String, rel_path: String) -> Result<Respo
             "Image path escapes the document folder".to_string(),
         ));
     }
+    // Again on the resolved target, so a `pic.png` symlink to `.env` is refused.
+    validate_image_extension(&canon_full)?;
 
-    let data = tokio::fs::read(&canon_full)
+    tokio::fs::read(&canon_full)
         .await
-        .map_err(|e| CommandError::ReadError(e.to_string()))?;
-    Ok(Response::new(data))
+        .map_err(|e| CommandError::ReadError(e.to_string()))
 }
 
 // ===== AI API key: OS keychain (SECURITY-01) =====
@@ -1266,7 +1292,7 @@ pub fn set_ai_key(key: String) -> Result<(), String> {
 mod tests {
     use super::{
         apply_eol, find_backlinks, is_markdown_path, key_from_password, read_file, read_key_entry, sanitize_image_name,
-        mtime_ms, save_file, save_lock, save_target, scan_backlinks, search_markdown_tree, validate_rel_path,
+        mtime_ms, read_image_file_inner, save_file, save_lock, save_target, scan_backlinks, search_markdown_tree, validate_rel_path,
         wikilinks_in_line, format_of, export_path_from_headers, write_export, BacklinkResult, CommandError, Eol,
         FileFormat, EXPORT_PATH_HEADER, SAVE_LOCKS,
     };
@@ -1573,6 +1599,35 @@ mod tests {
         assert!(validate_rel_path("images/foo.png").is_ok());
         assert!(validate_rel_path("foo.png").is_ok());
         assert!(validate_rel_path("a/b/c.webp").is_ok());
+    }
+
+    #[test]
+    fn read_image_file_reads_images_and_refuses_other_files() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let dir = std::env::temp_dir().join(format!("dumont-readimg-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("pic.PNG"), b"png-bytes").unwrap();
+            std::fs::write(dir.join("notes.txt"), b"secret").unwrap();
+            std::fs::write(dir.join(".env"), b"KEY=1").unwrap();
+            let base = dir.to_string_lossy().to_string();
+
+            assert_eq!(read_image_file_inner(&base, "pic.PNG").await.unwrap(), b"png-bytes");
+            assert!(read_image_file_inner(&base, "notes.txt").await.is_err());
+            assert!(read_image_file_inner(&base, ".env").await.is_err());
+
+            // A symlink with an image name pointing at a non-image is refused too.
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(dir.join(".env"), dir.join("fake.png")).unwrap();
+                assert!(read_image_file_inner(&base, "fake.png").await.is_err());
+            }
+
+            std::fs::remove_dir_all(&dir).ok();
+        });
     }
 
     #[test]

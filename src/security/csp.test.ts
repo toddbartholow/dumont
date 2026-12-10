@@ -60,4 +60,11 @@ describe("the CSP is a release-gating invariant", () => {
         expect(connect).not.toContain("https:");
         expect(connect).toContain("'self'");
     });
+
+    it("lets connect-src fetch blob: URLs, which exports use to inline local images", () => {
+        // 'self' does not match blob: URLs. Without blob: listed, the fetch in
+        // exportUtils fails and HTML, PDF and DOCX exports keep blob: srcs that
+        // point at nothing once the app closes.
+        expect(directives(csp!)["connect-src"]).toContain("blob:");
+    });
 });

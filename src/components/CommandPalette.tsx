@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { attachFocusTrap } from "../utils/focusTrap";
+import { isImeComposing } from "../utils/ime";
 
 export interface PaletteCommand {
     id: string;
@@ -152,8 +153,8 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
         };
     }, [isOpen, onClose]);
 
-    // Filtered + sorted result
-    const ranked = useMemo(() => {
+    // Filtered + sorted result, best score first, across every section.
+    const scored = useMemo(() => {
         if (!isOpen) return [];
         if (!query.trim()) return items;
         const scored = items
@@ -176,7 +177,7 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
     const grouped = useMemo(() => {
         const out: Array<{ section: string; items: PaletteCommand[] }> = [];
         const seen = new Map<string, number>();
-        for (const it of ranked) {
+        for (const it of scored) {
             const idx = seen.get(it.section);
             if (idx === undefined) {
                 seen.set(it.section, out.length);
@@ -186,7 +187,13 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
             }
         }
         return out;
-    }, [ranked]);
+    }, [scored]);
+
+    // The rows are drawn section by section, so the cursor, Enter, the option ids
+    // and the counts all index THIS order. Indexing the score order instead ran a
+    // different command than the highlighted one whenever a query's matches
+    // interleaved sections.
+    const ranked = useMemo(() => grouped.flatMap((g) => g.items), [grouped]);
 
     // Keep activeIdx valid when results change. Functional update so React
     // bails out via Object.is when no clamp is needed — otherwise this effect
@@ -234,6 +241,7 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
     };
 
     const onKeyDown = (e: React.KeyboardEvent) => {
+        if (isImeComposing(e)) return;
         if (e.key === "ArrowDown") {
             e.preventDefault();
             scrollActiveRef.current = true;

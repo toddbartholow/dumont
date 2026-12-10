@@ -31,6 +31,7 @@ import { FontSizeField } from "./FontSizeField";
 import { Select, ThemeSwatch, type SelectOption } from "./Select";
 import { READER_WIDTH_TIERS, readerWidthHint } from "../utils/readerWidth";
 import { getAppVersion, BUILD_VERSION } from "../utils/appVersion";
+import { isImeComposing } from "../utils/ime";
 
 // Platform-aware AI shortcut hint (Windows/Linux: Alt+J; macOS: ⌘J). Windows
 // can't use Ctrl+J because WebView2 reserves it for its Downloads UI.
@@ -226,7 +227,7 @@ function NumberRow({ settingKey, label, description, value, onChange, suffix }: 
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onBlur={commit}
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } }}
+                    onKeyDown={(e) => { if (e.key === "Enter" && !isImeComposing(e)) { e.preventDefault(); commit(); } }}
                     className="w-[72px] px-2 py-1 text-sm text-right bg-[var(--bg-input)] border border-[var(--border)] rounded-[var(--radius-sm)] text-[var(--text-primary)] outline-none focus:border-[var(--focus-ring)]"
                 />
                 <span className="text-[11px] text-[var(--text-secondary)] w-[62px]">{suffix}</span>

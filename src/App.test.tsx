@@ -432,6 +432,57 @@ describe("App save completion", () => {
 });
 
 /**
+ * Opening a file reads it first, and a slow disk leaves time to do something else. Whatever the
+ * user does meanwhile wins: the read used to land on top of it.
+ */
+describe("App slow file open", () => {
+    const tabNamed = (name: RegExp) => screen.getAllByRole("tab").find((t) => name.test(t.textContent ?? ""));
+    const switchTo = (name: RegExp) =>
+        act(async () => {
+            fireEvent.mouseDown(tabNamed(name)!, { button: 0 });
+        });
+    const startOpen = async (path: string, content: string) => {
+        disk.set(path, content);
+        mtimes.set(path, 1);
+        nextOpenPath = path;
+        await press({ key: "o", ctrlKey: true });
+        await waitFor(() => expect(invoke).toHaveBeenCalledWith("read_file", { path }));
+    };
+
+    it("opens behind the tab the user switched to, and keeps what they typed there", async () => {
+        boot();
+        await openViaDialog("/notes/a.md", "# A\n");
+        await openViaDialog("/notes/b.md", "# B\n");
+
+        const release = holdReads();
+        await startOpen("/notes/c.md", "# C\n");
+        await switchTo(/a\.md/);
+        await makeDirty();
+        await release();
+
+        await waitFor(() => expect(tabNamed(/c\.md/)).toBeTruthy());
+        expect(tabNamed(/a\.md/)!.getAttribute("aria-selected")).toBe("true");
+        const editor = document.querySelector(".cm-content")!;
+        expect(editor.textContent).toMatch(/\*\*/);
+        expect(editor.textContent).not.toMatch(/# C/);
+    });
+
+    it("keeps what was typed into the outgoing file while the read was out", async () => {
+        boot();
+        await openViaDialog("/notes/a.md", "# A\n");
+
+        const release = holdReads();
+        await startOpen("/notes/b.md", "# B\n");
+        await makeDirty();
+        await release();
+
+        await waitFor(() => expect(tabNamed(/b\.md/)!.getAttribute("aria-selected")).toBe("true"));
+        await switchTo(/a\.md/);
+        expect(document.querySelector(".cm-content")!.textContent).toMatch(/\*\*/);
+    });
+});
+
+/**
  * A file that changed on disk is reloaded on focus when its buffer is clean. "Clean" is judged
  * before the read, and the read takes time: whatever the user does meanwhile must win. EXT-02.
  */

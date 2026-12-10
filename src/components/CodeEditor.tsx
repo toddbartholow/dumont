@@ -24,6 +24,8 @@ import {
     handleEnter,
     wrapSelection,
     insertLink,
+    toggleLinePrefix,
+    type EditorKeyOpts,
     type EditorResult,
     type EditorState,
 } from "../utils/editorActions";
@@ -42,6 +44,7 @@ import type { Scroller } from "../utils/scrollSync";
 import { useTheme } from "../context/useTheme";
 import { ensureFontLoaded } from "../fonts";
 import { fontStack } from "../utils/appearanceOptions";
+import { CODE_BLOCK_NODES, CODE_NODES, isInFrontmatter, isInSyntaxNode } from "../utils/syntaxContext";
 import { Minimap, MINIMAP_WIDTH } from "./Minimap";
 
 /** Below this editor-pane width the minimap is suppressed — it would take too
@@ -179,6 +182,11 @@ const editorTheme = EditorView.theme({
 function toEdState(view: EditorView): EditorState {
     const s = view.state.selection.main;
     return { text: view.state.doc.toString(), selStart: s.from, selEnd: s.to };
+}
+
+/** Whether the caret is in a code block, for the Tab and Enter helpers. */
+function codeKeyOpts(view: EditorView): EditorKeyOpts {
+    return { inCodeBlock: isInSyntaxNode(view.state, view.state.selection.main.head, CODE_BLOCK_NODES) };
 }
 
 /** Apply an EditorResult (full new text + selection) as a MINIMAL change — diff
@@ -519,22 +527,16 @@ function CodeEditorImpl({
         const historyComp = historyCompRef.current;
 
         const editingKeymap = Prec.highest(keymap.of([
-            { key: "Tab", run: (v) => runAction(v, (st) => handleTab(st, false)), shift: (v) => runAction(v, (st) => handleTab(st, true)) },
-            { key: "Enter", run: (v) => runAction(v, handleEnter) },
+            // In a code block, lines that look like list items, quotes or table
+            // rows are code: Tab only indents and Enter is a plain newline.
+            { key: "Tab", run: (v) => runAction(v, (st) => handleTab(st, false, codeKeyOpts(v))), shift: (v) => runAction(v, (st) => handleTab(st, true, codeKeyOpts(v))) },
+            { key: "Enter", run: (v) => runAction(v, (st) => handleEnter(st, codeKeyOpts(v))) },
             { key: "Mod-b", run: (v) => { applyResultToView(v, wrapSelection(toEdState(v), "**", "**", "bold")); return true; } },
             { key: "Mod-i", run: (v) => { applyResultToView(v, wrapSelection(toEdState(v), "*", "*", "italic")); return true; } },
             { key: "Mod-k", run: (v) => { applyResultToView(v, insertLink(toEdState(v))); return true; } },
             {
                 key: "Mod-/", run: (v) => {
-                    const st = toEdState(v);
-                    const ls = st.text.lastIndexOf("\n", st.selStart - 1) + 1;
-                    const lineEnd = st.text.indexOf("\n", st.selStart);
-                    const end = lineEnd === -1 ? st.text.length : lineEnd;
-                    const line = st.text.slice(ls, end);
-                    const quoted = line.startsWith("> ");
-                    const newLine = quoted ? line.slice(2) : "> " + line;
-                    const delta = newLine.length - line.length;
-                    applyResultToView(v, { text: st.text.slice(0, ls) + newLine + st.text.slice(end), selStart: st.selStart + delta, selEnd: st.selEnd + delta });
+                    applyResultToView(v, toggleLinePrefix(toEdState(v), "> "));
                     return true;
                 }
             },
@@ -690,6 +692,9 @@ function CodeEditorImpl({
             return;
         }
         if (head > 0 && doc.sliceString(head - 1, head) === "/") {
+            // A slash in code is a path or an operator, and Enter there must
+            // insert a newline, not a slash command.
+            if (isInSyntaxNode(view.state, head, CODE_NODES)) return;
             const line = doc.lineAt(head);
             const lineHead = doc.sliceString(line.from, head - 1);
             if (lineHead === "" || /^\s*$/.test(lineHead) || /\s$/.test(lineHead)) {
@@ -785,6 +790,12 @@ function CodeEditorImpl({
         }
         const cd = event.clipboardData;
         if (!cd) return false;
+        // In code or frontmatter the clipboard's text is wanted exactly as it is.
+        // VS Code and many terminals put text/html on the clipboard too, and
+        // turning that into Markdown lost the indentation, split lines into
+        // paragraphs and escaped characters; a URL became a link and a TSV a table.
+        const at = view.state.selection.main.from;
+        if (isInSyntaxNode(view.state, at, CODE_NODES) || isInFrontmatter(view.state, at)) return false;
         const html = cd.getData("text/html");
         const text = cd.getData("text/plain");
         const state = toEdState(view);
