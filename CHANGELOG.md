@@ -34,6 +34,11 @@ divider is the upstream project's changelog, retained for provenance.
 - **Mermaid diagrams are sanitized before they are shown.** The reader now
   runs mermaid's SVG through the same DOMPurify pass exports use, instead of
   relying on mermaid's strict mode alone. Diagrams with HTML labels keep them.
+- **The updater unpacks downloads with a patched zip library.** On Windows
+  the updater extracted update archives with `zip` 4.6, which has three
+  published advisories (RUSTSEC-2026-0429, -0545, -0548). Tauri moves to 2.13
+  and the updater plugin to 2.14, which uses `zip` 9. The same update takes
+  `serde_json`, `cookie` and `url` past their own advisories.
 
 ### Fixed
 
