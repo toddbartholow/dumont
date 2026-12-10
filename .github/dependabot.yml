@@ -15,8 +15,10 @@ version: 2
 # katex is ignored for the same kind of reason. The top-level copy supplies
 # mhchem and the stylesheet, but rehype-katex renders with the KaTeX its own
 # range allows, so a top-level bump past that range splits them and \ce{}
-# renders as an error (PR #20, katex 0.19 against rehype-katex's ^0.16). Move
-# it by hand, only to a version rehype-katex accepts.
+# renders as an error (PR #20, katex 0.19 against rehype-katex's ^0.16).
+# rehype-katex, mermaid and micromark-extension-math still ask for ^0.16, so
+# package.json's "overrides" holds every copy on the top-level version. Move
+# the dependency and the override by hand, together, and check the \ce test.
 #
 # Dependabot SECURITY updates are switched off in the repo settings (alerts stay
 # on). Its security updater has no bun support, so it falls back to the npm
