@@ -13,6 +13,10 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Security
 
+- **Math renders with KaTeX 0.18.** KaTeX before 0.18.2 let a separate
+  prototype-pollution bug switch on commands its trust setting is meant to
+  refuse (GHSA-238p-pmpm-9mq7). Equations look the same; equation numbers
+  keep their muted color.
 - **The app no longer has blanket access to your files.** Exports were
   written through a filesystem permission that let the app's web view read,
   list and overwrite any file you can. Exports now go through one narrow
