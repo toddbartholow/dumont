@@ -211,3 +211,42 @@ describe("updateFrontmatter edits only what changed", () => {
         expect(edit(doc("constructor: x", "a: 1"), { a: 2 })).toBe(doc("constructor: x", "a: 2"));
     });
 });
+
+// A document that opens with a horizontal rule and has another `---` further
+// down matched the fences, and everything between them vanished behind an
+// empty Properties card.
+describe("a leading horizontal rule is not frontmatter", () => {
+    const ruled = "---\nSome intro text.\n\nMore of it.\n---\n# Heading\n";
+
+    it("leaves the text between the rules in the body", () => {
+        const r = parseFrontmatter(ruled);
+        expect(r.hasFrontmatter).toBe(false);
+        expect(r.body).toBe(ruled);
+    });
+
+    it("does not splice a new property into the ruled-off text", () => {
+        expect(updateFrontmatter(ruled, { title: "T" })).toBe(`---\ntitle: T\n---\n\n${ruled}`);
+    });
+
+    it("still reads real frontmatter with comments, lists and indented lines", () => {
+        const r = parseFrontmatter("---\n# comment\ntitle: A\ntags:\n  - x\n- y\n\n---\nbody");
+        expect(r.hasFrontmatter).toBe(true);
+        expect(r.data.title).toBe("A");
+        expect(r.body).toBe("body");
+    });
+
+    it("accepts YAML's ... end-of-document marker as the closer", () => {
+        const src = "---\ntitle: A\n...\nbody";
+        expect(parseFrontmatter(src)).toMatchObject({ hasFrontmatter: true, body: "body", data: { title: "A" } });
+        expect(updateFrontmatter(src, { title: "B" })).toBe("---\ntitle: B\n...\nbody");
+    });
+
+    it("accepts a closer at the very end of the file", () => {
+        expect(parseFrontmatter("---\ntitle: A\n---")).toMatchObject({ hasFrontmatter: true, body: "" });
+    });
+
+    it("does not take a longer rule or a dashed line of text as the closer", () => {
+        expect(parseFrontmatter("---\ntitle: A\n----\nbody").hasFrontmatter).toBe(false);
+        expect(parseFrontmatter("---\ntitle: A\n--- not a fence\nbody").hasFrontmatter).toBe(false);
+    });
+});

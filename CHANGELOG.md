@@ -45,6 +45,11 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **A note that starts with a horizontal rule shows all its text.** If the
+  note began with `---` and had another `---` further down, everything
+  between them was taken for properties and disappeared behind an empty
+  Properties card. Properties now have to look like properties, and YAML's
+  `...` closing line is accepted too.
 - **Single-letter math renders.** A document whose only math was something
   like `$x$`, or a ```` ```math ```` block, showed the dollar signs and
   source as plain text.

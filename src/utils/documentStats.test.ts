@@ -106,3 +106,13 @@ describe("countSourceWords", () => {
         expect(countSourceWords("")).toBe(0);
     });
 });
+
+describe("countSourceWords and frontmatter", () => {
+    it("skips a real frontmatter block", () => {
+        expect(countSourceWords("---\ntitle: Hello there\n---\none two")).toBe(2);
+    });
+
+    it("counts the text between two horizontal rules, as the reader shows it", () => {
+        expect(countSourceWords("---\none two three\n---\nfour")).toBe(4);
+    });
+});
