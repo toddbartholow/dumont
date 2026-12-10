@@ -695,8 +695,9 @@ select:focus-visible,
 }
 
 /* Equation numbering (\tag{}) and small labels: keep the muted tone
-   consistent with the rest of the doc rather than KaTeX's default black. */
-.markdown-body .katex .tag {
+   consistent with the rest of the doc rather than KaTeX's default black.
+   KaTeX 0.18 prefixed its internal classes, so `.tag` is now `.katex-tag`. */
+.markdown-body .katex .katex-tag {
   color: var(--text-secondary);
 }
 

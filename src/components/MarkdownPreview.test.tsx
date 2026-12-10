@@ -167,7 +167,9 @@ describe("extended markdown syntax", () => {
     // top-level package, while rehype-katex renders with the KaTeX ITS range
     // resolves to. A top-level bump past rehype-katex's range (Dependabot's
     // katex 0.19 in PR #20) splits them: \ce lands on a copy nothing renders
-    // with, and every formula comes out in KaTeX's error color.
+    // with, and every formula comes out in KaTeX's error color. package.json's
+    // "overrides" now holds rehype-katex on the top-level version; this is the
+    // test that says whether it still does.
     it("renders mhchem's \\ce through the same KaTeX that rehype-katex uses", async () => {
         const { container } = renderPreview("Water is $\\ce{H2O}$.");
         await waitFor(() => expect(container.querySelector(".katex")).toBeTruthy(), { timeout: 10000 });
