@@ -45,6 +45,10 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **Diagrams in a PDF are drawn for white paper.** With a dark theme, Mermaid
+  diagrams were copied into the PDF in their dark-theme colors, light lines
+  and text that almost vanished on the page. They are now redrawn in the
+  light style for PDF and print.
 - **Typing Chinese, Japanese or Korean no longer triggers Enter actions.** The
   Enter that confirms a composition ran the highlighted palette command,
   jumped the find bar, sent a half-typed AI prompt or picked a slash
