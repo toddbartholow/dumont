@@ -45,6 +45,9 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **Enter in the command palette runs the highlighted command.** Results are
+  grouped by section, but Enter picked by score, so a search whose matches
+  spanned sections could run a different command than the one shown.
 - **Exports keep their local images.** HTML, PDF and Word exports were
   meant to embed images from your folder, but the app's security policy
   blocked the step that reads them, so exported files showed broken images.
