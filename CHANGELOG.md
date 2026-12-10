@@ -45,6 +45,9 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **Single-letter math renders.** A document whose only math was something
+  like `$x$`, or a ```` ```math ```` block, showed the dollar signs and
+  source as plain text.
 - **Typing with the find bar open no longer jumps to a match.** An edit
   above a match moved it, and the find bar selected it again, so the next
   key you typed replaced the match. Only searching, Enter and Replace move
