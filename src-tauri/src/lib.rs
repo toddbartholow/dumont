@@ -4,6 +4,7 @@
 mod ai;
 mod commands;
 mod history;
+mod keychain;
 mod menu;
 mod pdf;
 mod settings;

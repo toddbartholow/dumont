@@ -1216,7 +1216,7 @@ const AI_KEY_ACCOUNT: &str = "ai-api-key";
 /// Read the stored AI key from the OS keychain, for Rust-side use only.
 ///
 /// `Ok(None)` means "no key": either no keychain entry at all
-/// (`keyring::Error::NoEntry`) or an entry holding an empty string. `Ok(Some(k))`
+/// (`keychain::Error::NoEntry`) or an entry holding an empty string. `Ok(Some(k))`
 /// is a real key. `Err(..)` is a genuine keychain failure and nothing else.
 ///
 /// This is deliberately NOT a Tauri command: the key must never travel to the
@@ -1230,10 +1230,10 @@ pub fn read_ai_key() -> Result<Option<String>, String> {
 /// it with the app's real consts; the tests call it with a throwaway service so a
 /// round-trip never touches the user's saved key.
 fn read_key_entry(service: &str, account: &str) -> Result<Option<String>, String> {
-    let entry = keyring::Entry::new(service, account).map_err(|e| e.to_string())?;
+    let entry = crate::keychain::entry(service, account)?;
     match entry.get_password() {
         Ok(p) => Ok(key_from_password(p)),
-        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(crate::keychain::Error::NoEntry) => Ok(None),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -1242,7 +1242,7 @@ fn read_key_entry(service: &str, account: &str) -> Result<Option<String>, String
 /// "no key", exactly like a missing entry, so `ai_key_present` is false and no
 /// Authorization header is sent. This is the security-relevant rule and the one
 /// most likely to regress, so it is a pure function the tests cover without a
-/// keychain (keyring::Error is non-exhaustive and cannot be constructed in a test,
+/// keychain (keychain::Error is non-exhaustive and cannot be constructed in a test,
 /// so the NoEntry and failure arms stay in the round-trip test).
 fn key_from_password(password: String) -> Option<String> {
     if password.is_empty() {
@@ -1275,12 +1275,12 @@ pub fn ai_key_present() -> Result<bool, String> {
 
 #[tauri::command(async)]
 pub fn set_ai_key(key: String) -> Result<(), String> {
-    let entry = keyring::Entry::new(AI_KEY_SERVICE, AI_KEY_ACCOUNT).map_err(|e| e.to_string())?;
+    let entry = crate::keychain::entry(AI_KEY_SERVICE, AI_KEY_ACCOUNT)?;
     if key.is_empty() {
         // Empty key == "clear it". A missing entry is already the desired state.
         match entry.delete_credential() {
             Ok(()) => Ok(()),
-            Err(keyring::Error::NoEntry) => Ok(()),
+            Err(crate::keychain::Error::NoEntry) => Ok(()),
             Err(e) => Err(e.to_string()),
         }
     } else {
@@ -2135,7 +2135,7 @@ mod tests {
     #[test]
     #[ignore = "touches the OS keychain; run with --ignored"]
     fn present_tracks_a_stored_key_and_clears_with_it() {
-        let entry = keyring::Entry::new(TEST_KEY_SERVICE, TEST_KEY_ACCOUNT).unwrap();
+        let entry = crate::keychain::entry(TEST_KEY_SERVICE, TEST_KEY_ACCOUNT).unwrap();
 
         // Set a key: it reads back and is present.
         entry.set_password("sk-secret").unwrap();
