@@ -45,6 +45,10 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **Typing with the find bar open no longer jumps to a match.** An edit
+  above a match moved it, and the find bar selected it again, so the next
+  key you typed replaced the match. Only searching, Enter and Replace move
+  the cursor now.
 - **Enter in the command palette runs the highlighted command.** Results are
   grouped by section, but Enter picked by score, so a search whose matches
   spanned sections could run a different command than the one shown.
