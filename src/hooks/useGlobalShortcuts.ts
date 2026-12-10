@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { IS_MAC } from "../utils/platform";
+import { shortcutKey } from "../utils/shortcutKey";
 
 /** Everything the global keyboard handler needs. Kept in a ref so the window
  *  listener is attached once and never re-bound on a handler/state change. */
@@ -76,6 +77,8 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers, { mac = IS_MAC }:
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             const s = ref.current;
+            // The physical key on a non-Latin layout, so Ctrl+S is still save. SHC-13.
+            const key = shortcutKey(e);
             // The tab chords no menu accelerator covers (reopen, jump to N). Cmd on
             // macOS, where the cheatsheet advertises it, and Ctrl as well there
             // because it was the only chord that worked before. Off macOS, Meta is
@@ -87,7 +90,7 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers, { mac = IS_MAC }:
             // native View menu's Toggle Full Screen (⌃⌘F, menu.rs) or the
             // palette's Toggle fullscreen, and the cheatsheet says so. No file
             // needed: it works on the welcome screen too. FULLSCREEN-01.
-            if (e.key === "F11") {
+            if (key === "F11") {
                 e.preventDefault();
                 s.toggleFullscreen();
                 return;
@@ -103,13 +106,13 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers, { mac = IS_MAC }:
             // ctrlKey-only test left it dead on macOS. Cmd+E IS a menu accelerator,
             // so widening that one would toggle the mode twice and look like nothing
             // happened. !altKey for the AltGr reason noted on the F handlers below.
-            if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === "e" || e.key === "E")) {
+            if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (key === "e" || key === "E")) {
                 e.preventDefault();
                 if (s.hasFile) s.handleToggleFileExplorer();
                 return;
             }
             // Ctrl+Shift+O - Toggle TOC (check before Ctrl+O). Same CapsLock trap.
-            if (e.ctrlKey && e.shiftKey && (e.key === "o" || e.key === "O")) {
+            if (e.ctrlKey && e.shiftKey && (key === "o" || key === "O")) {
                 e.preventDefault();
                 if (s.hasFile) s.handleToggleTOC();
                 return;
@@ -117,54 +120,54 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers, { mac = IS_MAC }:
             // Ctrl+Shift+B - Toggle the backlinks panel. Shift is what makes this
             // safe to bind: the editor owns Mod-b (bold), and taking Ctrl+B here
             // would silently break it.
-            if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.key === "b" || e.key === "B")) {
+            if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (key === "b" || key === "B")) {
                 e.preventDefault();
                 if (s.hasFile) s.handleToggleBacklinks();
                 return;
             }
             // Ctrl+Shift+H - Toggle version history. Nothing else claims it: the
             // editor binds Mod-h for replace, which is unshifted.
-            if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.key === "h" || e.key === "H")) {
+            if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (key === "h" || key === "H")) {
                 e.preventDefault();
                 if (s.hasFile) s.handleToggleHistory();
                 return;
             }
             // Ctrl+O - Open file (without Shift). Match both cases so CapsLock
             // (where an unshifted key reports uppercase) doesn't dead-zone it.
-            if (e.ctrlKey && !e.shiftKey && (e.key === "o" || e.key === "O")) {
+            if (e.ctrlKey && !e.shiftKey && (key === "o" || key === "O")) {
                 e.preventDefault();
                 s.handleOpenFile();
             }
             // Ctrl+S - Save file. Match "s" AND "S": with CapsLock on, an unshifted
             // Ctrl+S reports e.key === "S", which previously fell through and made
             // the keypress silently do nothing (while Ctrl+Shift+S still worked).
-            if (e.ctrlKey && !e.shiftKey && (e.key === "s" || e.key === "S")) {
+            if (e.ctrlKey && !e.shiftKey && (key === "s" || key === "S")) {
                 e.preventDefault();
                 if (s.hasFile || s.content) s.handleSaveFile();
             }
             // Ctrl+Shift+S - Save As
-            if (e.ctrlKey && e.shiftKey && (e.key === "s" || e.key === "S")) {
+            if (e.ctrlKey && e.shiftKey && (key === "s" || key === "S")) {
                 e.preventDefault();
                 if (s.hasFile || s.content) s.handleSaveAs();
             }
             // Ctrl+N - New file (case-insensitive for the CapsLock case)
-            if (e.ctrlKey && !e.shiftKey && (e.key === "n" || e.key === "N")) {
+            if (e.ctrlKey && !e.shiftKey && (key === "n" || key === "N")) {
                 e.preventDefault();
                 s.handleNewFile();
             }
             // Ctrl+E - Toggle preview/code mode (without Shift, case-insensitive)
-            if (e.ctrlKey && !e.shiftKey && (e.key === "e" || e.key === "E")) {
+            if (e.ctrlKey && !e.shiftKey && (key === "e" || key === "E")) {
                 e.preventDefault();
                 if (s.hasFile) s.handleToggleMode();
             }
             // Ctrl+\ - Toggle split view
-            if (e.ctrlKey && !e.shiftKey && e.key === "\\") {
+            if (e.ctrlKey && !e.shiftKey && key === "\\") {
                 e.preventDefault();
                 if (s.hasFile) s.handleToggleSplit();
             }
             // Ctrl+W - close the active tab (falls back to the welcome screen
             // when it's the last one). The webview doesn't reserve Ctrl+W.
-            if (e.ctrlKey && !e.shiftKey && (e.key === "w" || e.key === "W")) {
+            if (e.ctrlKey && !e.shiftKey && (key === "w" || key === "W")) {
                 e.preventDefault();
                 if (s.hasFile) s.closeActiveTab?.();
                 return;
@@ -188,7 +191,7 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers, { mac = IS_MAC }:
             // editor's replace, and on Windows and Linux it keeps AltGr chords
             // out, since AltGr reports as ctrlKey+altKey and would otherwise be
             // swallowed here.
-            if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === "f" || e.key === "F")) {
+            if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (key === "f" || key === "F")) {
                 e.preventDefault();
                 if (s.hasFile) s.openSearch?.();
                 return;
@@ -219,7 +222,7 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers, { mac = IS_MAC }:
             // modalOpen is a separate gate and NOT redundant: no dialog in this app
             // preventDefaults an F chord, so without it Mod+F opens the find bar
             // underneath whatever dialog is up and steals focus into it.
-            if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === "f" || e.key === "F")) {
+            if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (key === "f" || key === "F")) {
                 if (s.hasFile && !s.modalOpen && !e.defaultPrevented && s.openFind) {
                     e.preventDefault();
                     s.openFind();
@@ -241,55 +244,55 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers, { mac = IS_MAC }:
             // false at the start of a document, which would otherwise let a
             // keypress in the editor switch tabs only sometimes. Inside the editor
             // the tab route is Ctrl+Tab / Ctrl+PageUp / Ctrl+PageDown below.
-            if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+            if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (key === "ArrowLeft" || key === "ArrowRight")) {
                 if (e.defaultPrevented || isEditable(e.target)) return;
                 e.preventDefault();
-                if (s.hasFile) (e.key === "ArrowLeft" ? s.prevTab : s.nextTab)?.();
+                if (s.hasFile) (key === "ArrowLeft" ? s.prevTab : s.nextTab)?.();
                 return;
             }
             // Ctrl+Tab / Ctrl+Shift+Tab - cycle tabs (the browser/VS Code pair),
             // and Ctrl+PageDown / Ctrl+PageUp as the other common alias. TABS-16.
-            if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === "Tab") {
+            if (e.ctrlKey && !e.altKey && !e.metaKey && key === "Tab") {
                 e.preventDefault();
                 if (s.hasFile) (e.shiftKey ? s.prevTab : s.nextTab)?.();
                 return;
             }
-            if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key === "PageDown") {
+            if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && key === "PageDown") {
                 e.preventDefault();
                 if (s.hasFile) s.nextTab?.();
                 return;
             }
-            if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key === "PageUp") {
+            if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && key === "PageUp") {
                 e.preventDefault();
                 if (s.hasFile) s.prevTab?.();
                 return;
             }
             // Mod+Shift+T - reopen the most recently closed tab. TABS-15.
-            if (tabMod && e.shiftKey && !e.altKey && (e.key === "t" || e.key === "T")) {
+            if (tabMod && e.shiftKey && !e.altKey && (key === "t" || key === "T")) {
                 e.preventDefault();
                 s.reopenClosedTab?.();
                 return;
             }
             // Mod+1..9 - jump to tab N (Mod+9 = last tab, like browsers). TABS-16.
-            if (tabMod && !e.altKey && !e.shiftKey && e.key >= "1" && e.key <= "9") {
+            if (tabMod && !e.altKey && !e.shiftKey && key >= "1" && key <= "9") {
                 e.preventDefault();
-                if (s.hasFile) s.gotoTab?.(e.key === "9" ? -1 : Number(e.key) - 1);
+                if (s.hasFile) s.gotoTab?.(key === "9" ? -1 : Number(key) - 1);
                 return;
             }
             // ? - Show cheatsheet (only when no input is focused)
-            if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            if (key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 if (!isEditable(e.target)) {
                     e.preventDefault();
                     s.openCheatsheet();
                 }
             }
             // Ctrl+P / Ctrl+Shift+P - command palette
-            if ((e.ctrlKey || e.metaKey) && (e.key === "p" || e.key === "P")) {
+            if ((e.ctrlKey || e.metaKey) && (key === "p" || key === "P")) {
                 e.preventDefault();
                 s.openPalette();
             }
             // Ctrl+, - Settings
-            if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+            if ((e.ctrlKey || e.metaKey) && key === ",") {
                 e.preventDefault();
                 s.openSettings();
             }
@@ -297,8 +300,8 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers, { mac = IS_MAC }:
             // level) rather than only in the editor so it fires regardless of
             // focus; the editor opens the bubble via the dumont:ai-assist
             // listener. (Ctrl+J is reserved by WebView2 on Windows, hence Alt+J.)
-            const isAltJ = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "j" || e.key === "J" || e.code === "KeyJ");
-            const isCmdJ = e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === "j" || e.key === "J");
+            const isAltJ = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (key === "j" || key === "J" || e.code === "KeyJ");
+            const isCmdJ = e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (key === "j" || key === "J");
             if (isAltJ || isCmdJ) {
                 e.preventDefault();
                 window.dispatchEvent(new CustomEvent("dumont:ai-assist"));
@@ -315,7 +318,7 @@ export function useGlobalShortcuts(handlers: ShortcutHandlers, { mac = IS_MAC }:
         // host webview's default action is suppressed regardless of which
         // element is focused (textarea, palette input, settings, etc.).
         const blockCtrlJ = (e: KeyboardEvent) => {
-            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "j" || e.key === "J")) {
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && shortcutKey(e).toLowerCase() === "j") {
                 e.preventDefault();
             }
         };

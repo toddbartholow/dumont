@@ -7,6 +7,7 @@ import {
     handleBackspace,
     wrapSelection,
     insertLink,
+    toggleLinePrefix,
     type EditorState,
 } from "./editorActions";
 
@@ -255,5 +256,70 @@ describe("Enter on an empty nested item", () => {
 
     it("keeps a task box when it steps out", () => {
         expect(show(handleEnter(at("- [ ] a\n  - [ ] ^")))).toBe("- [ ] a\n- [ ] ^");
+    });
+});
+
+describe("Tab and Enter inside a code block", () => {
+    const code = { inCodeBlock: true };
+
+    it("Enter is a plain newline on a line that looks like a list item or quote", () => {
+        expect(handleEnter(at("- not a list^"), code)).toBeNull();
+        expect(handleEnter(at("> not a quote^"), code)).toBeNull();
+        // Outside code it still continues the list.
+        expect(show(handleEnter(at("- item^")))).toBe("- item\n- ^");
+    });
+
+    it("Tab indents instead of jumping table cells or nesting list items", () => {
+        expect(show(handleTab(at("| a ^| b |"), false, code))).toBe("| a   ^| b |");
+        expect(show(handleTab(at("- x^"), false, code))).toBe("- x  ^");
+    });
+});
+
+describe("table Tab and escaped pipes", () => {
+    it("does not treat \\| as a cell boundary", () => {
+        expect(show(handleTab(at("| a^ \\| b | c |"), false))).toBe("| a \\| b | ^c |");
+    });
+
+    it("enters a cell written without padding at its first character", () => {
+        expect(show(handleTab(at("|a^|b|"), false))).toBe("|a|^b|");
+        expect(show(handleTab(at("|a|b^|"), true))).toBe("|^a|b|");
+    });
+});
+
+describe("Shift+Tab removes a single space or tab", () => {
+    it("on the caret line", () => {
+        expect(show(handleTab(at(" one^"), true))).toBe("one^");
+        expect(show(handleTab(at("\tone^"), true))).toBe("one^");
+        expect(show(handleTab(at("    two^"), true))).toBe("  two^");
+    });
+
+    it("on each line of a selection", () => {
+        expect(show(handleTab(at("^\ta\n b\nc^"), true))).toBe("^a\nb\nc^");
+    });
+});
+
+describe("toggleLinePrefix", () => {
+    // Removing "> " with the caret at column 0 or 1 computed a negative or
+    // previous-line selection, and CodeMirror threw.
+    it("keeps the caret on its line when removing the prefix at the line start", () => {
+        expect(show(toggleLinePrefix(at("^> quoted"), "> "))).toBe("^quoted");
+        expect(show(toggleLinePrefix(at(">^ quoted"), "> "))).toBe("^quoted");
+        expect(show(toggleLinePrefix(at("first\n^> quoted"), "> "))).toBe("first\n^quoted");
+    });
+
+    it("moves the caret with the text when adding or removing", () => {
+        expect(show(toggleLinePrefix(at("hel^lo"), "> "))).toBe("> hel^lo");
+        expect(show(toggleLinePrefix(at("> hel^lo"), "> "))).toBe("hel^lo");
+    });
+
+    it("toggles every non-empty line of a selection together", () => {
+        expect(show(toggleLinePrefix(at("^a\n\nb^"), "- "))).toBe("- ^a\n\n- b^");
+        expect(show(toggleLinePrefix(at("^- a\n\n- b^"), "- "))).toBe("^a\n\nb^");
+        // Mixed lines get the prefix added, not removed.
+        expect(show(toggleLinePrefix(at("^- a\nb^"), "- "))).toBe("- ^- a\n- b^");
+    });
+
+    it("leaves out a line the selection only touches at its start", () => {
+        expect(show(toggleLinePrefix(at("^a\n^b"), "> "))).toBe("> ^a\n^b");
     });
 });

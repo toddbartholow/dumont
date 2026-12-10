@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { streamChat, buildAskMessages, buildAgentMessages, parseEdits, type ChatMessage } from "../utils/aiChat";
 import type { AIConfig } from "../utils/aiAssist";
+import { isImeComposing } from "../utils/ime";
 
 interface AIPanelProps {
     isOpen: boolean;
@@ -210,6 +211,7 @@ export function AIPanel({ isOpen, onClose, note, fileName, selectionText, aiConf
     if (!isOpen) return null;
 
     const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (isImeComposing(e)) return;
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             send();

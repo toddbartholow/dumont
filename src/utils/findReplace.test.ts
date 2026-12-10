@@ -260,3 +260,61 @@ describe("isValidPattern", () => {
         expect(isValidPattern("[", true)).toBe(false);
     });
 });
+
+describe("regex find works line by line", () => {
+    // Without the m flag, ^ and $ matched only at the ends of the document.
+    const doc = "intro\n# One\ntext\n# Two\n";
+
+    it("anchors ^ and $ at every line", () => {
+        expect(findAll(doc, "^# ", true, true)).toEqual([6, 17]);
+        expect(findAll(doc, "t$", true, true)).toEqual([15]);
+        expect(matchLength(doc, 17, "^# \\w+$", true, true)).toBe(5);
+    });
+
+    it("replaces at line anchors, one at a time and all at once", () => {
+        expect(replaceOne(doc, 17, "^# ", "## ", true, true)?.content).toBe("intro\n# One\ntext\n## Two\n");
+        expect(replaceAllMatches(doc, "^# ", "## ", true, true)?.content).toBe("intro\n## One\ntext\n## Two\n");
+    });
+});
+
+describe("case-insensitive find keeps offsets on non-ASCII text", () => {
+    // "İ".toLowerCase() is two code units, so lowercasing the whole text moved
+    // every match after it one place to the right.
+    const doc = "İstanbul and istanbul and ISTANBUL";
+
+    it("reports offsets into the original text", () => {
+        const starts = findAll(doc, "and", false, false);
+        expect(starts.map((i) => doc.slice(i, i + 3))).toEqual(["and", "and"]);
+        expect(starts).toEqual([doc.indexOf("and"), doc.lastIndexOf("and")]);
+    });
+
+    it("matches accented letters across case and replaces the right text", () => {
+        const text = "Ärger, ärger, ÄRGER";
+        expect(findAll(text, "ärger", false, false)).toEqual([0, 7, 14]);
+        expect(replaceAllMatches(text, "ärger", "x", false, false)?.content).toBe("x, x, x");
+        expect(replaceOne(text, 7, "ÄRGER", "y", false, false)?.content).toBe("Ärger, y, ÄRGER");
+    });
+
+    it("treats regex characters in a plain query as text", () => {
+        expect(findAll("ünï (a+b) (A+B)", "(a+b)", false, false)).toEqual([4, 10]);
+    });
+});
+
+describe("expandReplacement mirrors String.prototype.replace", () => {
+    const cases: Array<[string, string, string]> = [
+        ["(\\w+)@(\\w+)", "$2 at $1", "mail me@host now"],
+        ["(?<user>\\w+)@(?<host>\\w+)", "$<host>/$<user>", "mail me@host now"],
+        ["@", "[$`|$']", "a@b"],
+        ["(a)", "$10", "xax"],
+        ["(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)", "$10-$1", "abcdefghij"],
+        ["(a)", "$2$0$$", "xax"],
+        ["a", "$<x>", "xax"],
+    ];
+    it.each(cases)("expands like the native method (case %#)", (pattern, template, input) => {
+        const re = new RegExp(pattern, "g");
+        const m = re.exec(input)!;
+        const native = input.replace(new RegExp(pattern), template);
+        const ours = input.slice(0, m.index) + expandReplacement(m, template) + input.slice(m.index + m[0].length);
+        expect(ours).toBe(native);
+    });
+});

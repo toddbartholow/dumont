@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { findAll, matchLength, replaceNext, replaceAllMatches, isValidPattern } from "../utils/findReplace";
+import { isImeComposing } from "../utils/ime";
 
 interface FindReplaceBarProps {
     isOpen: boolean;
@@ -43,6 +44,14 @@ export function FindReplaceBar({
     const [caseSensitive, setCaseSensitive] = useState(false);
     const [regex, setRegex] = useState(false);
     const [match, setMatch] = useState<MatchResult>({ matches: [], activeIdx: -1 });
+    // Whether the next auto-jump may move the caret. A search that ran only
+    // because the document changed (you are typing in the editor with the bar
+    // open) must not: an edit before a match shifts its offset, the result set
+    // changes identity, and jumping would select the match under the caret so
+    // the next keystroke overwrote it. Searches driven by the bar itself, and
+    // Next, Previous and Replace, always reveal.
+    const revealRef = useRef(true);
+    const searchedRef = useRef<{ query: string; caseSensitive: boolean; regex: boolean; selectionStart: number } | null>(null);
     const inputRef = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
@@ -65,6 +74,9 @@ export function FindReplaceBar({
             // effect and into the error boundary. Clearing here means reopen always
             // starts from activeIdx === -1 and the first jump comes from a real search.
             setMatch({ matches: [], activeIdx: -1 });
+            // And the first search after reopening counts as the bar's own, so it
+            // reveals its match even when the query and caret are unchanged.
+            searchedRef.current = null;
         }
     }, [isOpen, initialMode]);
 
@@ -105,6 +117,15 @@ export function FindReplaceBar({
         // text but a pathological regex (e.g. catastrophic backtracking) over a
         // large document shouldn't run once per typed character.
         const id = window.setTimeout(() => {
+        const last = searchedRef.current;
+        revealRef.current = !(
+            last &&
+            last.query === query &&
+            last.caseSensitive === caseSensitive &&
+            last.regex === regex &&
+            last.selectionStart === selectionStart
+        );
+        searchedRef.current = { query, caseSensitive, regex, selectionStart };
         const m = findAll(content, query, caseSensitive, regex);
         setMatch((prev) => {
             let active = -1;
@@ -135,6 +156,7 @@ export function FindReplaceBar({
     useEffect(() => {
         if (!isOpen) return;
         if (match.activeIdx === -1) return;
+        if (!revealRef.current) return;
         const start = match.matches[match.activeIdx];
         const len = matchLength(content, start, query, caseSensitive, regex);
         if (len > 0) onJumpTo(start, start + len);
@@ -143,6 +165,7 @@ export function FindReplaceBar({
     }, [isOpen, match.activeIdx, match.matches]);
 
     const next = useCallback(() => {
+        revealRef.current = true;
         setMatch((prev) => {
             if (prev.matches.length === 0) return prev;
             return { ...prev, activeIdx: (prev.activeIdx + 1) % prev.matches.length };
@@ -150,6 +173,7 @@ export function FindReplaceBar({
     }, []);
 
     const prev = useCallback(() => {
+        revealRef.current = true;
         setMatch((prevState) => {
             if (prevState.matches.length === 0) return prevState;
             const next = prevState.activeIdx <= 0 ? prevState.matches.length - 1 : prevState.activeIdx - 1;
@@ -173,6 +197,7 @@ export function FindReplaceBar({
         const fresh = findAll(res.content, query, caseSensitive, regex);
         let active = fresh.findIndex((pos) => pos >= res.cursor);
         if (active === -1 && fresh.length > 0) active = 0;
+        revealRef.current = true;
         setMatch({ matches: fresh, activeIdx: active });
         onReplace(res.content, res.cursor);
     }, [match, content, query, replacement, caseSensitive, regex, onReplace]);
@@ -183,6 +208,7 @@ export function FindReplaceBar({
     }, [content, query, replacement, caseSensitive, regex, onReplace]);
 
     const handleKey = (e: React.KeyboardEvent) => {
+        if (isImeComposing(e)) return;
         if (e.key === "Escape") {
             e.preventDefault();
             onClose();

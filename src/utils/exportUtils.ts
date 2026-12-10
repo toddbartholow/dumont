@@ -10,6 +10,7 @@ import { writeExportFile } from './exportWrite';
 import { invoke } from '@tauri-apps/api/core';
 import { sanitizeDiagramSvg } from './diagramSanitize';
 import { katexExportCss } from './katexExport';
+import { renderMermaid } from './mermaidRender';
 
 // The one amber every theme highlights with, lifted from `.markdown-body mark` in
 // index.css. It is deliberately not a theme token: the app paints ==highlight==
@@ -363,10 +364,31 @@ function neutralizeCss(css: string): string {
  *    sanitizer, so a shared export carries neither script nor a phone-home CSS
  *    url() (SECURITY, Finding 2).
  */
-export async function prepareExportHtml(rawHtml: string): Promise<string> {
+export async function prepareExportHtml(
+    rawHtml: string,
+    { lightDiagrams = false }: { lightDiagrams?: boolean } = {},
+): Promise<string> {
     const doc = new DOMParser().parseFromString(`<div id="__export_root">${rawHtml}</div>`, "text/html");
     const root = doc.getElementById("__export_root");
     if (!root) return rawHtml;
+
+    // A PDF prints on white, but its diagrams are copied from the reader, where a
+    // dark theme draws them with light strokes and text: nearly invisible on paper.
+    // Re-render each one that was not drawn in mermaid's light theme. One that
+    // fails to render keeps the reader's version, which is still a diagram.
+    const diagrams = Array.from(root.querySelectorAll<HTMLElement>(".mermaid-rendered[data-mermaid-source]"));
+    if (lightDiagrams) {
+        await Promise.all(diagrams.map(async (el) => {
+            if (el.dataset.mermaidTheme === "default") return;
+            try {
+                el.innerHTML = await renderMermaid(el.dataset.mermaidSource ?? "", "default");
+            } catch { /* keep the reader's rendering */ }
+        }));
+    }
+    for (const el of diagrams) {
+        el.removeAttribute("data-mermaid-source");
+        el.removeAttribute("data-mermaid-theme");
+    }
 
     root.querySelectorAll("button").forEach((b) => b.remove());
     root.querySelectorAll(".material-symbols-outlined").forEach((s) => s.remove());
@@ -744,7 +766,7 @@ export async function exportToPDF(
 
     // Same cleanup as HTML export — strips UI chrome (copy buttons, heading
     // anchor icons) and inlines blob: images as data: URIs.
-    const cleaned = await prepareExportHtml(htmlContent);
+    const cleaned = await prepareExportHtml(htmlContent, { lightDiagrams: true });
     // No user themes to resolve: a PDF is always rendered in the BUILT-IN 'light'
     // theme (see `_theme` above, deliberately ignored), because a PDF is for printing
     // and paper is white. A built-in id needs no extra definitions to resolve, so the

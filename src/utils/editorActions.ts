@@ -23,8 +23,8 @@ const INDENT = "  "; // 2 spaces — markdown-friendly nested lists
 /* ---------- Selection / line helpers ---------- */
 
 const lineStartIndex = (text: string, pos: number): number => {
-    const before = text.slice(0, pos);
-    const nl = before.lastIndexOf("\n");
+    if (pos <= 0) return 0;
+    const nl = text.lastIndexOf("\n", pos - 1);
     return nl === -1 ? 0 : nl + 1;
 };
 
@@ -34,6 +34,23 @@ const lineEndIndex = (text: string, pos: number): number => {
 };
 
 /* ---------- Table cell navigation ---------- */
+
+/** Offsets of the cell-separating pipes on a table line. `\|` is a literal
+ *  pipe inside a cell, not a boundary. */
+const cellPipes = (line: string): number[] => {
+    const pipes: number[] = [];
+    for (let i = 0; i < line.length; i++) if (line[i] === "|" && line[i - 1] !== "\\") pipes.push(i);
+    return pipes;
+};
+
+/** Where the caret goes on entering cell `idx`: after its pipe and the one
+ *  space that usually follows. A cell written without padding (`|a|`) starts
+ *  right after the pipe; stepping two past it landed inside the text. */
+const cellEntryOffset = (line: string, pipes: number[], idx: number, lineStart: number): number => {
+    const after = pipes[idx] + 1;
+    const nextPipe = pipes[idx + 1] ?? line.length;
+    return lineStart + (after < nextPipe && line[after] === " " ? after + 1 : after);
+};
 
 const isTableLine = (line: string): boolean => {
     const t = line.trim();
@@ -54,9 +71,7 @@ export function handleTableTab(state: EditorState, shift: boolean): EditorResult
     const line = text.slice(ls, le);
     if (!isTableLine(line)) return null;
 
-    // Find pipe positions on the current line
-    const pipes: number[] = [];
-    for (let i = 0; i < line.length; i++) if (line[i] === "|") pipes.push(i);
+    const pipes = cellPipes(line);
     if (pipes.length < 2) return null;
 
     const localPos = selStart - ls;
@@ -71,7 +86,7 @@ export function handleTableTab(state: EditorState, shift: boolean): EditorResult
     if (!shift) {
         if (cellIdx < pipes.length - 2) {
             // Next cell, place caret at content start
-            const target = ls + pipes[cellIdx + 1] + 2;
+            const target = cellEntryOffset(line, pipes, cellIdx + 1, ls);
             return { text, selStart: target, selEnd: target };
         }
         // Last cell: go to the next row's first cell, skipping separator rows.
@@ -107,15 +122,17 @@ export function handleTableTab(state: EditorState, shift: boolean): EditorResult
                 continue;
             }
             // Found a body row — go to its first cell
-            const firstPipe = nextLs + nextLine.indexOf("|");
-            const target = firstPipe + 2;
+            const nextPipes = cellPipes(nextLine);
+            const target = nextPipes.length >= 2
+                ? cellEntryOffset(nextLine, nextPipes, 0, nextLs)
+                : nextLs + nextLine.indexOf("|") + 1;
             return { text, selStart: target, selEnd: target };
         }
     }
 
     // Shift+Tab — previous cell
     if (cellIdx > 0) {
-        const target = ls + pipes[cellIdx - 1] + 2;
+        const target = cellEntryOffset(line, pipes, cellIdx - 1, ls);
         return { text, selStart: target, selEnd: target };
     }
     // First cell — try previous row
@@ -130,9 +147,9 @@ export function handleTableTab(state: EditorState, shift: boolean): EditorResult
                 continue;
             }
             // Last cell of prev row
-            const prevPipes: number[] = [];
-            for (let i = 0; i < prevLine.length; i++) if (prevLine[i] === "|") prevPipes.push(i);
-            const target = prevLs + prevPipes[prevPipes.length - 2] + 2;
+            const prevPipes = cellPipes(prevLine);
+            if (prevPipes.length < 2) break;
+            const target = cellEntryOffset(prevLine, prevPipes, prevPipes.length - 2, prevLs);
             return { text, selStart: target, selEnd: target };
         }
     }
@@ -141,10 +158,23 @@ export function handleTableTab(state: EditorState, shift: boolean): EditorResult
 
 /* ---------- Tab / Shift+Tab ---------- */
 
-export function handleTab(state: EditorState, shift: boolean): EditorResult | null {
+export interface EditorKeyOpts {
+    /** The caret is in a fenced or indented code block. Lines there that look
+     *  like list items, quotes or table rows are code, so Tab only indents and
+     *  Enter is a plain newline. */
+    inCodeBlock?: boolean;
+}
+
+/** Leading whitespace Shift+Tab removes: two spaces, or else one space or tab. */
+const outdentWidth = (text: string, at: number): number =>
+    text.startsWith(INDENT, at) ? INDENT.length : text[at] === " " || text[at] === "\t" ? 1 : 0;
+
+export function handleTab(state: EditorState, shift: boolean, opts: EditorKeyOpts = {}): EditorResult | null {
     // Try table-tab first; falls through to indent if not in a table.
-    const tableResult = handleTableTab(state, shift);
-    if (tableResult) return tableResult;
+    if (!opts.inCodeBlock) {
+        const tableResult = handleTableTab(state, shift);
+        if (tableResult) return tableResult;
+    }
 
     const { text, selStart, selEnd } = state;
 
@@ -158,7 +188,7 @@ export function handleTab(state: EditorState, shift: boolean): EditorResult | nu
 
         let newBlock: string;
         if (shift) {
-            newBlock = lines.map((l) => l.startsWith(INDENT) ? l.slice(INDENT.length) : l.startsWith(" ") ? l.slice(1) : l).join("\n");
+            newBlock = lines.map((l) => l.slice(outdentWidth(l, 0))).join("\n");
         } else {
             newBlock = lines.map((l) => INDENT + l).join("\n");
         }
@@ -176,18 +206,21 @@ export function handleTab(state: EditorState, shift: boolean): EditorResult | nu
     // its line and with or without a selection inside it, the way Obsidian,
     // Typora and VS Code behave. Tab used to splice two spaces at the caret,
     // usually mid-text, so it could never build a nested list.
-    const listResult = indentListItem(state, shift);
-    if (listResult) return listResult;
+    if (!opts.inCodeBlock) {
+        const listResult = indentListItem(state, shift);
+        if (listResult) return listResult;
+    }
 
-    // Single-line: insert / remove indent
+    // Single-line: insert / remove indent. A single leading space or tab is
+    // removed too; it used to take exactly two spaces or nothing.
     if (shift) {
         const ls = lineStartIndex(text, selStart);
-        const head = text.slice(ls, ls + INDENT.length);
-        if (head === INDENT) {
+        const removed = outdentWidth(text, ls);
+        if (removed > 0) {
             return {
-                text: text.slice(0, ls) + text.slice(ls + INDENT.length),
-                selStart: Math.max(ls, selStart - INDENT.length),
-                selEnd: Math.max(ls, selEnd - INDENT.length),
+                text: text.slice(0, ls) + text.slice(ls + removed),
+                selStart: Math.max(ls, selStart - removed),
+                selEnd: Math.max(ls, selEnd - removed),
             };
         }
         return null;
@@ -340,7 +373,8 @@ function indentListItem(state: EditorState, shift: boolean): EditorResult | null
 
 /* ---------- Enter: list continuation ---------- */
 
-export function handleEnter(state: EditorState): EditorResult | null {
+export function handleEnter(state: EditorState, opts: EditorKeyOpts = {}): EditorResult | null {
+    if (opts.inCodeBlock) return null;
     const { text, selStart, selEnd } = state;
     if (selStart !== selEnd) return null;
 
@@ -523,6 +557,58 @@ export function wrapSelection(
         selStart: selStart + left.length,
         selEnd: selStart + left.length + selected.length,
     };
+}
+
+/**
+ * Toggle a line-start prefix (`> `, `- `, `1. `, `- [ ] `) on the caret line,
+ * or on every non-empty line of a multi-line selection: removed when all of
+ * them already have it, added otherwise. Each selection end moves with the
+ * text of its own line and never before that line's start. Ctrl+/ and the
+ * toolbar each did this inline on the caret line, adding the length change to
+ * the caret wherever it was, so removing `> ` with the caret at column 0 or 1
+ * produced a negative or cross-line selection; CodeMirror threw and nothing
+ * happened.
+ */
+export function toggleLinePrefix(state: EditorState, prefix: string): EditorResult {
+    const { text, selStart, selEnd } = state;
+    const blockStart = lineStartIndex(text, selStart);
+    // A selection ending at the start of a line does not include that line.
+    const lastPos = selEnd > selStart && text[selEnd - 1] === "\n" ? selEnd - 1 : selEnd;
+    const blockEnd = lineEndIndex(text, Math.max(selStart, lastPos));
+    const lines = text.slice(blockStart, blockEnd).split("\n");
+    const multi = lines.length > 1;
+    const targets = multi ? lines.filter((l) => l.trim() !== "") : lines;
+    const strip = targets.length > 0 && targets.every((l) => l.startsWith(prefix));
+
+    const changes: Array<{ start: number; delta: number }> = [];
+    let at = blockStart;
+    const out = lines.map((line) => {
+        let next = line;
+        if (strip) {
+            if (line.startsWith(prefix)) next = line.slice(prefix.length);
+        } else if (!multi || line.trim() !== "") {
+            next = prefix + line;
+        }
+        if (next.length !== line.length) changes.push({ start: at, delta: next.length - line.length });
+        at += line.length + 1;
+        return next;
+    });
+
+    // Lines before a position shift it by their full change; its own line
+    // shifts it too, but never to before that line's start.
+    const map = (p: number): number => {
+        let shift = 0;
+        for (const c of changes) {
+            if (c.start > p) break;
+            const lineEnd = lineEndIndex(text, c.start);
+            if (p > lineEnd) shift += c.delta;
+            else return Math.max(c.start + shift, p + shift + c.delta);
+        }
+        return p + shift;
+    };
+
+    const nextText = text.slice(0, blockStart) + out.join("\n") + text.slice(blockEnd);
+    return { text: nextText, selStart: map(selStart), selEnd: map(selEnd) };
 }
 
 export function insertLink(state: EditorState): EditorResult {
