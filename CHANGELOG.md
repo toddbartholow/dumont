@@ -45,6 +45,10 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **Keyboard shortcuts work on non-Latin keyboard layouts.** With a Russian,
+  Greek, Hebrew, Arabic or similar layout, Ctrl+S, Ctrl+O, Ctrl+N, the
+  palette, Ctrl+1 to 9 and the other letter shortcuts did nothing on Windows
+  and Linux. They now follow the physical key.
 - **Editing keys behave inside code blocks and tables.** In a code block,
   Enter no longer continues lines that look like list items or quotes, and
   Tab indents instead of jumping table cells. In tables, Tab skips over
