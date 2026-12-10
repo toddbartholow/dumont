@@ -39,9 +39,15 @@ divider is the upstream project's changelog, retained for provenance.
   published advisories (RUSTSEC-2026-0429, -0545, -0548). Tauri moves to 2.13
   and the updater plugin to 2.14, which uses `zip` 9. The same update takes
   `serde_json`, `cookie` and `url` past their own advisories.
+- **Images in a document load only from image files.** `![](notes.txt)` or
+  `![](.env)` read that file, and an export would have embedded it in the
+  HTML you share. Only PNG, JPEG, GIF, WebP, BMP and SVG files load now.
 
 ### Fixed
 
+- **Exports keep their local images.** HTML, PDF and Word exports were
+  meant to embed images from your folder, but the app's security policy
+  blocked the step that reads them, so exported files showed broken images.
 - **The last session reopens every tab again.** At launch the app saved an
   empty session over the real one before reading it back, so only the single
   last file came back.
