@@ -45,6 +45,13 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **Editing keys behave inside code blocks and tables.** In a code block,
+  Enter no longer continues lines that look like list items or quotes, and
+  Tab indents instead of jumping table cells. In tables, Tab skips over
+  escaped `\|` pipes and lands at the start of cells without padding.
+  Shift+Tab removes a single leading space or tab. Ctrl+/ and the toolbar's
+  list and quote buttons work at the very start of a line and on several
+  selected lines at once.
 - **Pasting into a code block keeps the code as it was.** Code copied from
   VS Code or a terminal was converted to Markdown inside a fence, losing its
   indentation and adding escape characters. In code and in the properties
