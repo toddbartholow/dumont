@@ -45,6 +45,9 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **Exports and copies show task checkboxes as they are now.** A task you
+  ticked in the reader, or changed from `[ ]` to `[x]` in the source, came out
+  in its original state in HTML, PDF and Word exports and when copied.
 - **A note that starts with a horizontal rule shows all its text.** If the
   note began with `---` and had another `---` further down, everything
   between them was taken for properties and disappeared behind an empty

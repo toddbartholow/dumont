@@ -126,6 +126,7 @@ import {
   type TabState,
 } from "./utils/tabsModel";
 import { countSourceWords, countWords } from "./utils/documentStats";
+import { liveInnerHtml } from "./utils/previewCopy";
 import { PreviewFindBar } from "./components/PreviewFindBar";
 // The interactive feature guide, shipped as raw markdown so it opens as a real,
 // editable document (offered at the end of the welcome tour / from the palette).
@@ -1994,7 +1995,7 @@ function AppContent() {
   // Get export HTML from the visible preview on demand (avoids duplicate rendering)
   const getExportHtml = useCallback((): string => {
     if (previewRef.current) {
-      return previewRef.current.innerHTML;
+      return liveInnerHtml(previewRef.current);
     }
     return "";
   }, []);
