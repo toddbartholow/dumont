@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { attachFocusTrap } from "../utils/focusTrap";
+import { isImeComposing } from "../utils/ime";
 
 export interface PaletteCommand {
     id: string;
@@ -240,6 +241,7 @@ export function CommandPalette({ isOpen, items, onClose }: CommandPaletteProps) 
     };
 
     const onKeyDown = (e: React.KeyboardEvent) => {
+        if (isImeComposing(e)) return;
         if (e.key === "ArrowDown") {
             e.preventDefault();
             scrollActiveRef.current = true;

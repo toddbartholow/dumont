@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { attachFocusTrap } from "../utils/focusTrap";
+import { isImeComposing } from "../utils/ime";
 
 interface SearchMatch {
     line: number;
@@ -112,6 +113,7 @@ export function GlobalSearch({ isOpen, directory, onClose, onOpenResult }: Globa
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
+        if (isImeComposing(e)) return;
         if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
         if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(i + 1, Math.max(0, totalMatches - 1))); }
         else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }

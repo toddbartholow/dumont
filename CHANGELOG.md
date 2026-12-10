@@ -45,6 +45,10 @@ divider is the upstream project's changelog, retained for provenance.
 
 ### Fixed
 
+- **Typing Chinese, Japanese or Korean no longer triggers Enter actions.** The
+  Enter that confirms a composition ran the highlighted palette command,
+  jumped the find bar, sent a half-typed AI prompt or picked a slash
+  command. Those fields now wait until the composition is finished.
 - **Keyboard shortcuts work on non-Latin keyboard layouts.** With a Russian,
   Greek, Hebrew, Arabic or similar layout, Ctrl+S, Ctrl+O, Ctrl+N, the
   palette, Ctrl+1 to 9 and the other letter shortcuts did nothing on Windows

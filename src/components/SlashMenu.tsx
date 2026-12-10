@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isImeComposing } from "../utils/ime";
 
 export interface SlashCommand {
     id: string;
@@ -63,7 +64,7 @@ export function SlashMenu({ isOpen, position, query, onSelect, onClose }: SlashM
         if (!visible) return;
         const handler = (e: KeyboardEvent) => {
             // The Enter that commits an IME composition is not a pick.
-            if (e.isComposing || e.keyCode === 229) return;
+            if (isImeComposing(e)) return;
             if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setActiveIdx((i) => (i + 1) % filtered.length);

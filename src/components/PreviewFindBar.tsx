@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { findSpans, isValidPattern } from "../utils/findReplace";
+import { isImeComposing } from "../utils/ime";
 
 /**
  * Find-in-preview for reader mode (FIND-01). Searches the rendered markdown
@@ -133,6 +134,7 @@ export function PreviewFindBar({ rootRef, onClose, focusSignal }: PreviewFindBar
     }, []);
 
     const handleKey = (e: React.KeyboardEvent) => {
+        if (isImeComposing(e)) return;
         if (e.key === "Escape") {
             e.preventDefault();
             onClose();

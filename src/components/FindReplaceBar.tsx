@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { findAll, matchLength, replaceNext, replaceAllMatches, isValidPattern } from "../utils/findReplace";
+import { isImeComposing } from "../utils/ime";
 
 interface FindReplaceBarProps {
     isOpen: boolean;
@@ -207,6 +208,7 @@ export function FindReplaceBar({
     }, [content, query, replacement, caseSensitive, regex, onReplace]);
 
     const handleKey = (e: React.KeyboardEvent) => {
+        if (isImeComposing(e)) return;
         if (e.key === "Escape") {
             e.preventDefault();
             onClose();

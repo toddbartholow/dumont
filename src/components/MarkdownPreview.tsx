@@ -24,6 +24,7 @@ import { createLocalImageCache } from "../utils/localImageCache";
 import { isRasterDataImage } from "../utils/imageSources";
 import { writeCleanSelection } from "../utils/previewCopy";
 import { hasMath } from "../utils/mathDetection";
+import { isImeComposing } from "../utils/ime";
 
 // rehype-highlight config. `detect: false` is the library default — pinned here
 // explicitly so a future default change can't silently turn full-language
@@ -491,6 +492,7 @@ function FrontmatterCard({
                             type="text"
                             placeholder="+ add"
                             onKeyDown={(e) => {
+                                if (isImeComposing(e)) return;
                                 if (e.key === "Enter") {
                                     const val = e.currentTarget.value.trim();
                                     if (val) {

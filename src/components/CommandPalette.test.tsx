@@ -122,6 +122,17 @@ describe("CommandPalette", () => {
         expect(items[1].run).not.toHaveBeenCalled();
     });
 
+    it("does not run a command on the Enter that ends an IME composition", () => {
+        const run = vi.fn();
+        setup([{ id: "only", label: "Only Command", section: "File", run }]);
+        const input = screen.getByLabelText("Search commands");
+        fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+        fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+        expect(run).not.toHaveBeenCalled();
+        fireEvent.keyDown(input, { key: "Enter" });
+        expect(run).toHaveBeenCalledTimes(1);
+    });
+
     it("points the search box at the row the cursor is on", () => {
         const { rows } = setup();
         const input = screen.getByLabelText("Search commands");
