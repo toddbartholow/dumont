@@ -11,6 +11,8 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+## [1.1.9] - 2026-12-11
+
 ### Security
 
 - **Math renders with KaTeX 0.18.** KaTeX before 0.18.2 let a separate
