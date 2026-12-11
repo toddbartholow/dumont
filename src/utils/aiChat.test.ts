@@ -23,6 +23,15 @@ const streamResponse = (status: number, chunks: string[]) =>
     });
 
 describe("streamChat", () => {
+    it("sends a temperature, except to Claude, which rejects one", async () => {
+        streamResponse(200, ['data: {"choices":[{"delta":{"content":"ok"}}]}\n']);
+        await streamChat(messages, cfg, { temperature: 0.2 });
+        expect(JSON.parse(mockAiFetch.mock.lastCall![1])).toHaveProperty("temperature", 0.2);
+
+        await streamChat(messages, { ...cfg, endpoint: "https://api.anthropic.com/v1/chat/completions" });
+        expect(JSON.parse(mockAiFetch.mock.lastCall![1])).not.toHaveProperty("temperature");
+    });
+
     it("emits SSE deltas through onToken and returns the full text", async () => {
         streamResponse(200, [
             'data: {"choices":[{"delta":{"content":"Hel"}}]}\n',

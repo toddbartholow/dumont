@@ -6,6 +6,7 @@
 
 import { isValidEndpoint, type AIConfig } from "./aiAssist";
 import { aiFetch } from "./aiTransport";
+import { temperatureField } from "./aiProviders";
 
 export type ChatRole = "system" | "user" | "assistant";
 export interface ChatMessage {
@@ -107,7 +108,7 @@ export async function streamChat(
             JSON.stringify({
                 model: cfg.model,
                 messages,
-                temperature: opts.temperature ?? 0.4,
+                ...temperatureField(cfg.endpoint, opts.temperature ?? 0.4),
                 stream: true,
             }),
             {
