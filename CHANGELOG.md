@@ -11,6 +11,8 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+## [1.1.10] - 2026-12-11
+
 ### Added
 
 - **Claude is an AI provider preset.** Pick Anthropic Claude in Settings -> AI
