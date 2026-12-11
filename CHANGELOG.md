@@ -11,6 +11,13 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+### Added
+
+- **Claude is an AI provider preset.** Pick Anthropic Claude in Settings -> AI
+  and the endpoint and model (Claude Haiku 5.5) fill in; paste an API key from
+  the Claude Console. Requests to Claude leave out the temperature setting,
+  which its current models reject.
+
 ## [1.1.9] - 2026-12-11
 
 ### Security
