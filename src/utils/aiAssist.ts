@@ -15,6 +15,7 @@
  */
 
 import { aiFetch, type AiHttpResponse } from "./aiTransport";
+import { temperatureField } from "./aiProviders";
 
 export type AIAction = "rewrite" | "shorten" | "expand" | "continue" | "translate";
 
@@ -75,7 +76,7 @@ export async function runAIAction(
                     { role: "system", content: SYSTEM_PROMPTS[action] },
                     { role: "user", content: text },
                 ],
-                temperature: 0.7,
+                ...temperatureField(cfg.endpoint, 0.7),
                 stream: false,
             }),
             // Non-streaming request: the 60s budget covers the whole exchange

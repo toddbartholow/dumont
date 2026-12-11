@@ -43,6 +43,15 @@ describe("runAIAction config guards", () => {
 });
 
 describe("runAIAction request handling", () => {
+    it("sends a temperature, except to Claude, which rejects one", async () => {
+        respond(200, { choices: [{ message: { content: "ok" } }] });
+        await runAIAction("rewrite", "x", cfg());
+        expect(JSON.parse(mockAiFetch.mock.lastCall![1])).toHaveProperty("temperature", 0.7);
+
+        await runAIAction("rewrite", "x", cfg({ endpoint: "https://api.anthropic.com/v1/chat/completions" }));
+        expect(JSON.parse(mockAiFetch.mock.lastCall![1])).not.toHaveProperty("temperature");
+    });
+
     it("returns the OpenAI-style content on success", async () => {
         respond(200, { choices: [{ message: { content: "  hello  " } }] });
         await expect(runAIAction("rewrite", "x", cfg())).resolves.toBe("hello");
