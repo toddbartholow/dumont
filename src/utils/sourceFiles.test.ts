@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { isOpenablePath, saveFiltersFor, sourceLanguageFor } from "./sourceFiles";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { OPENABLE_EXTENSIONS, isOpenablePath, saveFiltersFor, sourceLanguageFor } from "./sourceFiles";
 
 describe("sourceLanguageFor", () => {
     it("maps config extensions to their language, case-insensitively", () => {
@@ -39,5 +41,17 @@ describe("saveFiltersFor", () => {
         expect(saveFiltersFor("ci.yml")[0].extensions).toContain("yml");
         expect(saveFiltersFor("note.md")).toEqual([{ name: "Markdown", extensions: ["md"] }]);
         expect(saveFiltersFor(null)).toEqual([{ name: "Markdown", extensions: ["md"] }]);
+    });
+});
+
+describe("OPENABLE_EXTENSIONS", () => {
+    it("matches the list the backend uses for files the OS hands over", () => {
+        // Resolved from the repo root (vitest's cwd), as in csp.test.ts. If the lists
+        // drift, a file File > Open accepts opens an empty window from Open With.
+        const lib = readFileSync(resolve(process.cwd(), "src-tauri/src/lib.rs"), "utf8");
+        const list = lib.match(/const OPENABLE_EXTENSIONS: &\[&str\] = &\[([^\]]*)\];/);
+        expect(list).not.toBeNull();
+        const rust = [...list![1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+        expect([...rust].sort()).toEqual([...OPENABLE_EXTENSIONS].sort());
     });
 });

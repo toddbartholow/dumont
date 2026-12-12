@@ -38,23 +38,33 @@ struct LaunchFile {
     ready: AtomicBool,
 }
 
-fn is_markdown(path: &str) -> bool {
-    // One definition, shared with the explorer, search and the backlink scan. This
-    // used to be its own case-SENSITIVE `ends_with(".md")`, which is why double-
-    // clicking `NOTES.MD` in Finder raised the window and then did nothing: macOS and
-    // Windows match file associations case-insensitively, so the OS handed us the file
-    // and we said it was not markdown.
-    commands::is_markdown_path(std::path::Path::new(path))
+/// The extensions File > Open and drag-and-drop accept: OPENABLE_EXTENSIONS in
+/// src/utils/sourceFiles.ts. Keep the two lists the same.
+const OPENABLE_EXTENSIONS: &[&str] = &["md", "markdown", "txt", "text", "toml", "yaml", "yml", "json"];
+
+/// Whether a path the OS hands us is one Dumont opens, case-insensitively.
+///
+/// Dumont registers itself only for Markdown, but Open With, or a default app the
+/// user picks for `.toml`, hands it other files too. Filtering those down to
+/// Markdown is why choosing Dumont for `config.toml` opened an empty window: the
+/// path arrived and was dropped, though File > Open reads the same file fine.
+/// Case-insensitive because macOS and Windows match associations that way; a
+/// case-sensitive `ends_with(".md")` once dropped `NOTES.MD` the same way.
+fn is_openable(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| OPENABLE_EXTENSIONS.iter().any(|o| e.eq_ignore_ascii_case(o)))
 }
 
-/// Every markdown path among the process arguments (skipping argv[0]), in order.
+/// Every openable path among the process arguments (skipping argv[0]), in order.
 ///
 /// All of them, not just the first: opening several files at once is one launch
 /// carrying several paths, and taking only the first is how the rest were lost.
-fn md_args(args: &[String]) -> Vec<String> {
+fn openable_args(args: &[String]) -> Vec<String> {
     args.iter()
         .skip(1)
-        .filter(|a| is_markdown(a))
+        .filter(|a| is_openable(a))
         .cloned()
         .collect()
 }
@@ -103,7 +113,7 @@ fn get_cli_files(state: tauri::State<LaunchFile>) -> Vec<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let cli_files = md_args(&std::env::args().collect::<Vec<_>>());
+    let cli_files = openable_args(&std::env::args().collect::<Vec<_>>());
 
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
@@ -114,7 +124,7 @@ pub fn run() {
         // Linux route — macOS never gets here for a document open (see the
         // RunEvent::Opened handler at the bottom).
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let paths = md_args(&argv);
+            let paths = openable_args(&argv);
             if !paths.is_empty() {
                 deliver_launch_files(app, paths);
             } else if let Some(window) = app.get_webview_window("main") {
@@ -265,7 +275,7 @@ pub fn run() {
             // nothing else, while drag-drop and File > Open worked fine.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = _event {
-                // Every markdown document in the event, not just the first:
+                // Every openable document in the event, not just the first:
                 // selecting several files in Finder and pressing Enter delivers
                 // them all here at once, and taking only the first is how the rest
                 // were dropped.
@@ -273,7 +283,7 @@ pub fn run() {
                     .iter()
                     .filter_map(|url| url.to_file_path().ok())
                     .map(|path| path.to_string_lossy().to_string())
-                    .filter(|path| is_markdown(path))
+                    .filter(|path| is_openable(path))
                     .collect();
                 deliver_launch_files(_app, paths);
             }
@@ -282,31 +292,45 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::md_args;
+    use super::openable_args;
 
     fn v(args: &[&str]) -> Vec<String> {
         args.iter().map(|s| s.to_string()).collect()
     }
 
     #[test]
-    fn md_args_skips_argv0_and_finds_markdown() {
-        assert_eq!(md_args(&v(&["dumont.exe", "C:\\notes\\a.md"])), v(&["C:\\notes\\a.md"]));
-        assert_eq!(md_args(&v(&["dumont.exe", "C:\\notes\\b.markdown"])), v(&["C:\\notes\\b.markdown"]));
+    fn openable_args_skips_argv0_and_finds_markdown() {
+        assert_eq!(openable_args(&v(&["dumont.exe", "C:\\notes\\a.md"])), v(&["C:\\notes\\a.md"]));
+        assert_eq!(openable_args(&v(&["dumont.exe", "C:\\notes\\b.markdown"])), v(&["C:\\notes\\b.markdown"]));
+        assert_eq!(openable_args(&v(&["dumont.exe", "C:\\NOTES.MD"])), v(&["C:\\NOTES.MD"]));
     }
 
     #[test]
-    fn md_args_ignores_non_markdown_and_flags() {
-        assert!(md_args(&v(&["dumont.exe"])).is_empty());
-        assert!(md_args(&v(&["dumont.exe", "--flag", "notes.txt"])).is_empty());
-        // argv[0] itself never matches, even if the exe path looked like markdown.
-        assert!(md_args(&v(&["weird.md"])).is_empty());
-    }
-
-    #[test]
-    fn md_args_takes_every_markdown_among_args_in_order() {
+    fn openable_args_takes_the_files_file_open_accepts() {
+        // Open With, or a default app picked for .toml, hands these over as argv.
         assert_eq!(
-            md_args(&v(&["dumont.exe", "--verbose", "x.md", "notes.txt", "y.md"])),
-            v(&["x.md", "y.md"])
+            openable_args(&v(&["dumont.exe", "C:\\Users\\u\\AppData\\Roaming\\app\\rules.toml"])),
+            v(&["C:\\Users\\u\\AppData\\Roaming\\app\\rules.toml"])
+        );
+        assert_eq!(
+            openable_args(&v(&["dumont.exe", "a.yaml", "b.YML", "c.json", "notes.txt", "d.text"])),
+            v(&["a.yaml", "b.YML", "c.json", "notes.txt", "d.text"])
+        );
+    }
+
+    #[test]
+    fn openable_args_ignores_other_files_and_flags() {
+        assert!(openable_args(&v(&["dumont.exe"])).is_empty());
+        assert!(openable_args(&v(&["dumont.exe", "--flag", "photo.png", "app.exe", "Makefile"])).is_empty());
+        // argv[0] itself never matches, even if the exe path looked like markdown.
+        assert!(openable_args(&v(&["weird.md"])).is_empty());
+    }
+
+    #[test]
+    fn openable_args_takes_every_openable_arg_in_order() {
+        assert_eq!(
+            openable_args(&v(&["dumont.exe", "--verbose", "x.md", "photo.png", "c.toml", "y.md"])),
+            v(&["x.md", "c.toml", "y.md"])
         );
     }
 }

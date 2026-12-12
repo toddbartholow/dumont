@@ -11,6 +11,14 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Opening a TOML, YAML, JSON or text file with Open With.** Choosing Dumont
+  for one of these files, with Open With or as its default app, opened an empty
+  window: the file was handed over and then dropped because it was not
+  Markdown. Such files now open as they do from File -> Open. Dumont still
+  registers itself as the default app for Markdown only.
+
 ## [1.1.11] - 2026-12-12
 
 ### Added

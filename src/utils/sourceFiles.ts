@@ -5,9 +5,11 @@
  * list continuation, smart paste, spellcheck) runs on it.
  *
  * The open dialog and the drag-and-drop handler read OPENABLE_EXTENSIONS, so
- * the two cannot disagree about what Dumont accepts. The OS file associations
- * and the vault features (file explorer, search, backlinks) stay Markdown-only,
- * as they always were for `.txt`.
+ * the two cannot disagree about what Dumont accepts, and src-tauri/src/lib.rs
+ * keeps a copy for files the OS hands over (Open With, or a default app picked
+ * for `.toml`). The OS file associations and the vault features (file
+ * explorer, search, backlinks) stay Markdown-only, as they always were for
+ * `.txt`.
  */
 
 export type SourceLanguage = "toml" | "yaml" | "json";
