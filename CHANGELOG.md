@@ -11,6 +11,8 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+## [1.1.12] - 2026-12-12
+
 ### Fixed
 
 - **Opening a TOML, YAML, JSON or text file with Open With.** Choosing Dumont
