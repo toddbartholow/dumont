@@ -11,6 +11,8 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+## [1.1.11] - 2026-12-12
+
 ### Added
 
 - **TOML and JSON frontmatter.** A note that opens with a `+++` TOML block or
