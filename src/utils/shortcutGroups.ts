@@ -134,7 +134,7 @@ export function shortcutGroups(mac: boolean = IS_MAC): ShortcutGroup[] {
                 { keys: k("Mod+B"), description: "Bold (toggle)" },
                 { keys: k("Mod+I"), description: "Italic (toggle)" },
                 { keys: k("Mod+K"), description: "Insert link" },
-                { keys: k("Mod+/"), description: "Toggle blockquote on line" },
+                { keys: k("Mod+/"), description: "Toggle blockquote on line (comment in TOML or YAML)" },
             ],
         },
         {

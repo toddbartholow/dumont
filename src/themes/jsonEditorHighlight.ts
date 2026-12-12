@@ -1,7 +1,8 @@
 // Modified by Todd Bartholow (2026) from an Apache-2.0 licensed original.
 // See NOTICE for attribution and license terms.
 
-// Syntax colours for the settings JSON editor (components/SettingsJsonEditor.tsx).
+// Syntax colours for the settings JSON editor (components/SettingsJsonEditor.tsx),
+// and for TOML, YAML and JSON files opened in the main editor (CodeEditor.tsx).
 import { HighlightStyle } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 
@@ -34,6 +35,8 @@ export const JSON_EDITOR_HIGHLIGHT = HighlightStyle.define([
     { tag: t.number, color: "var(--text-secondary)" },
     { tag: t.bool, color: "var(--text-secondary)" },
     { tag: t.null, color: "var(--text-secondary)" },
+    // TOML table headers, dates and booleans: its stream mode calls them all atoms.
+    { tag: t.atom, color: "var(--text-secondary)" },
     { tag: t.comment, color: "var(--text-muted)", fontStyle: "italic" },
     { tag: t.separator, color: "var(--text-muted)" },
 ]);

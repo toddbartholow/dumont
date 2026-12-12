@@ -30,5 +30,5 @@ export function isInFrontmatter(state: EditorState, pos: number): boolean {
     // The block is at the very start, so the first few KB are always enough.
     const head = state.doc.sliceString(0, Math.min(state.doc.length, 64 * 1024));
     const m = matchFrontmatter(head);
-    return !!m && pos < m[0].length;
+    return !!m && pos < m.block.length;
 }

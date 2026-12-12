@@ -12,9 +12,15 @@ import {
     dropCursor,
     type ViewUpdate,
 } from "@codemirror/view";
-import { history, defaultKeymap, historyKeymap } from "@codemirror/commands";
+import { history, defaultKeymap, historyKeymap, indentLess, indentMore, toggleComment } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
-import { syntaxHighlighting, HighlightStyle } from "@codemirror/language";
+import { json } from "@codemirror/lang-json";
+import { yaml } from "@codemirror/lang-yaml";
+import { toml } from "@codemirror/legacy-modes/mode/toml";
+import { syntaxHighlighting, HighlightStyle, StreamLanguage, getIndentUnit, indentString } from "@codemirror/language";
+import type { Extension } from "@codemirror/state";
+import { JSON_EDITOR_HIGHLIGHT } from "../themes/jsonEditorHighlight";
+import type { SourceLanguage } from "../utils/sourceFiles";
 import { autocompletion, closeBrackets, closeBracketsKeymap, type CompletionContext, type CompletionResult, type Completion } from "@codemirror/autocomplete";
 import { unifiedMergeView, getChunks, getOriginalDoc } from "@codemirror/merge";
 import { tags as t } from "@lezer/highlight";
@@ -91,6 +97,13 @@ interface CodeEditorProps {
     onFindOpenChange?: (open: boolean) => void;
     typewriterMode?: boolean;
     showToolbar?: boolean;
+    /**
+     * Set for a TOML, YAML or JSON file: highlight it as that language and turn
+     * off everything that assumes Markdown (list continuation, formatting keys,
+     * the slash menu, the table toolbar, `[[` completion, smart paste, the format
+     * toolbar, spellcheck). Unset means Markdown.
+     */
+    language?: SourceLanguage | null;
     wordWrap?: boolean;
     spellCheck?: boolean;
     /** Show the VS Code-style document overview in the right margin. */
@@ -136,6 +149,31 @@ const markdownHighlight = HighlightStyle.define([
     { tag: t.list, color: "var(--syntax-list)" },
     { tag: t.processingInstruction, color: "var(--syntax-list)" },
 ]);
+
+// A config file is code, so it gets the monospace face whatever the body font
+// is: YAML's meaning lives in its indentation.
+const sourceTheme = EditorView.theme({ ".cm-scroller": { fontFamily: "var(--font-mono)" } });
+
+/** The language, highlighting and face for a document: Markdown, or one of the config languages. */
+function languageExtensions(language: SourceLanguage | null | undefined): Extension {
+    if (!language) return [markdown(), syntaxHighlighting(markdownHighlight)];
+    const lang = language === "json" ? json() : language === "yaml" ? yaml() : StreamLanguage.define(toml);
+    return [lang, syntaxHighlighting(JSON_EDITOR_HIGHLIGHT), sourceTheme];
+}
+
+/**
+ * Tab in a config file: indent by the indent unit (spaces, which YAML requires),
+ * or indent every selected line. Shift-Tab outdents.
+ */
+function sourceTab(view: EditorView, shift: boolean): boolean {
+    if (shift) return indentLess(view);
+    if (view.state.selection.ranges.some((r) => !r.empty)) return indentMore(view);
+    view.dispatch(view.state.replaceSelection(indentString(view.state, getIndentUnit(view.state))), {
+        scrollIntoView: true,
+        userEvent: "input",
+    });
+    return true;
+}
 
 const editorTheme = EditorView.theme({
     "&": {
@@ -270,6 +308,7 @@ function CodeEditorImpl({
     onFindOpenChange,
     typewriterMode,
     showToolbar,
+    language = null,
     wordWrap = true,
     spellCheck = false,
     minimap = false,
@@ -396,6 +435,8 @@ function CodeEditorImpl({
     // the new id, or it would write into the outgoing document's text.
     const docSwapIdRef = useRef(docSwapId); docSwapIdRef.current = docSwapId;
     const filePathRef = useRef(filePath); filePathRef.current = filePath;
+    // Read by the once-created keymap, paste handler and completion source.
+    const languageRef = useRef(language); languageRef.current = language;
     // Base names (without .md) of the sibling files, for `[[` autocomplete. Kept
     // in a ref so the once-created completion source always sees the latest list.
     const wikiNamesRef = useRef<string[]>([]);
@@ -426,6 +467,8 @@ function CodeEditorImpl({
     // Reconfigurable extensions.
     const wrapCompRef = useRef(new Compartment());
     const spellCompRef = useRef(new Compartment());
+    // Markdown or a config language; swapped when a tab of the other kind comes in.
+    const langCompRef = useRef(new Compartment());
     // history() lives in a compartment so a document swap can reset undo state
     // (reconfigure to [] then back) without rebuilding the whole editor. TABS-03.
     const historyCompRef = useRef(new Compartment());
@@ -444,6 +487,7 @@ function CodeEditorImpl({
     // the folder's other markdown files. Reads wikiNamesRef (refreshed below) so
     // the once-created editor always sees the current list. NAV-06.
     const wikiCompletionSource = useCallback((context: CompletionContext): CompletionResult | null => {
+        if (languageRef.current) return null;
         const line = context.state.doc.lineAt(context.pos);
         const textBefore = line.text.slice(0, context.pos - line.from);
         const m = matchWikilinkPrefix(textBefore);
@@ -525,17 +569,28 @@ function CodeEditorImpl({
         const spellComp = spellCompRef.current;
         const mergeComp = mergeCompRef.current;
         const historyComp = historyCompRef.current;
+        const langComp = langCompRef.current;
+
+        // The Markdown bindings below stand aside in a config file: a TOML file
+        // has no bold, and Enter there is CodeMirror's newline-and-indent.
+        const md = (run: (v: EditorView) => boolean) => (v: EditorView) => !languageRef.current && run(v);
 
         const editingKeymap = Prec.highest(keymap.of([
             // In a code block, lines that look like list items, quotes or table
             // rows are code: Tab only indents and Enter is a plain newline.
-            { key: "Tab", run: (v) => runAction(v, (st) => handleTab(st, false, codeKeyOpts(v))), shift: (v) => runAction(v, (st) => handleTab(st, true, codeKeyOpts(v))) },
-            { key: "Enter", run: (v) => runAction(v, (st) => handleEnter(st, codeKeyOpts(v))) },
-            { key: "Mod-b", run: (v) => { applyResultToView(v, wrapSelection(toEdState(v), "**", "**", "bold")); return true; } },
-            { key: "Mod-i", run: (v) => { applyResultToView(v, wrapSelection(toEdState(v), "*", "*", "italic")); return true; } },
-            { key: "Mod-k", run: (v) => { applyResultToView(v, insertLink(toEdState(v))); return true; } },
             {
+                key: "Tab",
+                run: (v) => (languageRef.current ? sourceTab(v, false) : runAction(v, (st) => handleTab(st, false, codeKeyOpts(v)))),
+                shift: (v) => (languageRef.current ? sourceTab(v, true) : runAction(v, (st) => handleTab(st, true, codeKeyOpts(v)))),
+            },
+            { key: "Enter", run: md((v) => runAction(v, (st) => handleEnter(st, codeKeyOpts(v)))) },
+            { key: "Mod-b", run: md((v) => { applyResultToView(v, wrapSelection(toEdState(v), "**", "**", "bold")); return true; }) },
+            { key: "Mod-i", run: md((v) => { applyResultToView(v, wrapSelection(toEdState(v), "*", "*", "italic")); return true; }) },
+            { key: "Mod-k", run: md((v) => { applyResultToView(v, insertLink(toEdState(v))); return true; }) },
+            {
+                // A blockquote in Markdown; a `#` comment in TOML and YAML.
                 key: "Mod-/", run: (v) => {
+                    if (languageRef.current) return toggleComment(v);
                     applyResultToView(v, toggleLinePrefix(toEdState(v), "> "));
                     return true;
                 }
@@ -639,11 +694,10 @@ function CodeEditorImpl({
                     dropCursor(),
                     closeBrackets(),
                     autocompletion({ override: [wikiCompletionSource], icons: false, aboveCursor: false }),
-                    markdown(),
-                    syntaxHighlighting(markdownHighlight),
+                    langComp.of(languageExtensions(language)),
                     editorTheme,
                     wrapComp.of(wordWrap ? EditorView.lineWrapping : []),
-                    spellComp.of(EditorView.contentAttributes.of(spellAttrs(spellCheck))),
+                    spellComp.of(EditorView.contentAttributes.of(spellAttrs(spellCheck && !language))),
                     mergeComp.of([]),
                     editingKeymap,
                     keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap]),
@@ -681,6 +735,7 @@ function CodeEditorImpl({
     // Slash-command lifecycle, mirroring the previous textarea behavior but
     // reading only the current line (no full-doc scans).
     function detectSlash(view: EditorView) {
+        if (languageRef.current) return;
         const head = view.state.selection.main.head;
         const doc = view.state.doc;
         const cur = slashStateRef.current;
@@ -713,7 +768,7 @@ function CodeEditorImpl({
     // doc.toString() here — a full-document copy on EVERY cursor move that
     // landed on a pipe line, which is megabytes per keystroke on a huge doc.
     function detectTable(view: EditorView) {
-        if (reviewingRef.current) { setTableUI(null); return; }
+        if (reviewingRef.current || languageRef.current) { setTableUI(null); return; }
         const head = view.state.selection.main.head;
         const doc = view.state.doc;
         const curLine = doc.lineAt(head);
@@ -765,6 +820,9 @@ function CodeEditorImpl({
     }
 
     function handlePaste(event: ClipboardEvent, view: EditorView): boolean {
+        // A config file takes the clipboard's plain text, as written: no image
+        // links, no HTML turned into Markdown, no TSV turned into a table.
+        if (languageRef.current) return false;
         const imageFile = getImageFromClipboard(event);
         if (imageFile) {
             event.preventDefault();
@@ -874,8 +932,13 @@ function CodeEditorImpl({
         viewRef.current?.dispatch({ effects: wrapCompRef.current.reconfigure(wordWrap ? EditorView.lineWrapping : []) });
     }, [wordWrap]);
     useEffect(() => {
-        viewRef.current?.dispatch({ effects: spellCompRef.current.reconfigure(EditorView.contentAttributes.of(spellAttrs(spellCheck))) });
-    }, [spellCheck]);
+        // Spellcheck reads prose; in a config file every key would be underlined.
+        viewRef.current?.dispatch({ effects: spellCompRef.current.reconfigure(EditorView.contentAttributes.of(spellAttrs(spellCheck && !language))) });
+    }, [spellCheck, language]);
+    useEffect(() => {
+        viewRef.current?.dispatch({ effects: langCompRef.current.reconfigure(languageExtensions(language)) });
+        if (language) { setSlashState(null); setTableUI(null); }
+    }, [language]);
 
     // Enter / refresh / exit the AI review (CodeMirror unified merge view). The
     // original side is the document as it was BEFORE the proposal; the editor doc
@@ -1228,7 +1291,7 @@ function CodeEditorImpl({
                     </div>
                 </div>
             )}
-            {showToolbar && (
+            {showToolbar && !language && (
                 <FormatToolbar getState={getState} apply={applyResult} insert={insertAtCaret} onAIAssist={aiEnabled ? openAIBubble : undefined} />
             )}
             <div className="flex-1 overflow-hidden relative">

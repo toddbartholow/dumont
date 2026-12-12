@@ -16,6 +16,7 @@ import { CodeEditor, type FindActionRunner } from "./components/CodeEditor";
 import { EditorView } from "@codemirror/view";
 import { StatusBar } from "./components/StatusBar";
 import { ModeToggle, type ViewMode } from "./components/ModeToggle";
+import { isOpenablePath, OPENABLE_EXTENSIONS, saveFiltersFor, SOURCE_EXTENSIONS, sourceLanguageFor, TEXT_EXTENSIONS } from "./utils/sourceFiles";
 import { ToastStack } from "./components/Toast";
 import { SplitDivider } from "./components/SplitDivider";
 import { usePaletteCommands } from "./hooks/usePaletteCommands";
@@ -189,7 +190,19 @@ function AppContent() {
   const [fileSize, setFileSize] = useState<number>(0);
 
   // UI state
-  const [mode, setMode] = usePersistedState<ViewMode>(getSavedViewMode, setSavedViewMode);
+  const [savedMode, setMode] = usePersistedState<ViewMode>(getSavedViewMode, setSavedViewMode);
+  // A TOML, YAML or JSON file has no reader view: it is always shown in the
+  // editor. That is derived here rather than written into the saved mode, so the
+  // next Markdown tab comes back in whatever view the user left it in.
+  const sourceLang = sourceLanguageFor(fileName);
+  const mode: ViewMode = sourceLang ? "code" : savedMode;
+  const sourceLangRef = useRef(sourceLang);
+  sourceLangRef.current = sourceLang;
+  // The view switches a user reaches for (shortcuts, palette) do nothing on a
+  // config file, rather than silently changing the view of the next Markdown tab.
+  const setUserMode = useCallback((m: ViewMode | ((prev: ViewMode) => ViewMode)) => {
+    if (!sourceLangRef.current) setMode(m);
+  }, [setMode]);
   // Every dialog, as one thing. See useModals: it also hands out a STABLE onClose per
   // dialog, which is what stops the focus traps being torn down and re-attached on every
   // render of this component.
@@ -437,6 +450,10 @@ function AppContent() {
   // render, this keeps typing responsive on large files. PREVIEW-01.
   const previewDebounceMs = content.length > 40_000 ? 250 : content.length > 12_000 ? 160 : 80;
   const deferredContent = useDebouncedValue(content, previewDebounceMs);
+  // What the Markdown readers (the preview, the outline, the palette's heading
+  // list) see. Nothing, for a config file: a `# comment` in TOML or YAML is not
+  // a heading, and rendering a large JSON file as prose is wasted work.
+  const markdownContent = sourceLang ? "" : deferredContent;
 
   // Word/char counts feed the status bar — fine to lag a frame behind on huge
   // docs, so they read deferred too. countSourceWords is the SAME pipeline the
@@ -1405,11 +1422,9 @@ function AppContent() {
     let unlisten: (() => void) | undefined;
 
     listen<{ paths: string[] }>(TauriEvent.DRAG_DROP, async (event) => {
-      // Open EVERY dropped markdown / text file in its own tab (the last one
-      // wins focus), rather than only the first. TABS-11 / TXT-01.
-      const paths = (event.payload.paths ?? []).filter((p) =>
-        /\.(md|markdown|txt|text)$/i.test(p)
-      );
+      // Open EVERY dropped markdown / text / config file in its own tab (the
+      // last one wins focus), rather than only the first. TABS-11 / TXT-01.
+      const paths = (event.payload.paths ?? []).filter(isOpenablePath);
       for (const p of paths) {
         await loadFile(p);
       }
@@ -1620,13 +1635,13 @@ function AppContent() {
     try {
       // Allow selecting several files at once — each opens in its own tab. TABS-11.
       // Plain-text files open too (rendered as markdown, which degrades fine). TXT-01.
+      // TOML, YAML and JSON open in the editor only (utils/sourceFiles).
       const selected = await open({
         multiple: true,
         filters: [
-          {
-            name: "Markdown & text",
-            extensions: ["md", "markdown", "txt", "text"],
-          },
+          { name: "Markdown, text & config", extensions: OPENABLE_EXTENSIONS },
+          { name: "Markdown & text", extensions: TEXT_EXTENSIONS },
+          { name: "Config (TOML, YAML, JSON)", extensions: SOURCE_EXTENSIONS },
         ],
       });
 
@@ -1656,7 +1671,7 @@ function AppContent() {
     // need not be the one being saved (see recordSave).
     const tabId = activeTabIdRef.current;
     const selected = await save({
-      filters: [{ name: "Markdown", extensions: ["md"] }],
+      filters: saveFiltersFor(liveName),
       defaultPath: liveName ?? undefined,
     });
     if (!selected) return;
@@ -1762,12 +1777,12 @@ function AppContent() {
 
   // Toggle between preview and code (skips split — split has its own shortcut)
   const handleToggleMode = useCallback(() => {
-    setMode((prev) => (prev === "code" ? "preview" : "code"));
-  }, [setMode]);
+    setUserMode((prev) => (prev === "code" ? "preview" : "code"));
+  }, [setUserMode]);
 
   const handleToggleSplit = useCallback(() => {
-    setMode((prev) => (prev === "split" ? "preview" : "split"));
-  }, [setMode]);
+    setUserMode((prev) => (prev === "split" ? "preview" : "split"));
+  }, [setUserMode]);
 
   // Open the named left panel, or close it if it is the one already open. The
   // other three need no mention: holding a single slot is what closes them.
@@ -2038,13 +2053,13 @@ function AppContent() {
     handleNewFile, handleOpenFile, handleSaveFile, handleSaveAs, handleOpenTutorial,
     loadFile, closeTab, filePath, fileName, hasFile,
     handleToggleSplit, handleToggleFileExplorer, handleToggleTOC, handleToggleBacklinks,
-    handleToggleHistory, toggleFullscreen, setMode,
+    handleToggleHistory, toggleFullscreen, setMode: setUserMode,
     openSettings, showModal, showPalette,
     typewriterModeEnabled, setTypewriterModeEnabled,
     toolbarVisible, setToolbarVisible,
     minimapEnabled, setMinimapEnabled,
     aiEnabled, theme, setTheme,
-    tabs, activeTabId, activateTab, deferredContent,
+    tabs, activeTabId, activateTab, deferredContent: markdownContent,
     showToast,
   });
 
@@ -2175,7 +2190,8 @@ function AppContent() {
         onFind={handleFind}
         viewMode={mode}
         findActive={mode === "preview" ? previewFindOpen : editorFindOpen}
-        getExportHtml={getExportHtml}
+        // Export renders the reader view, which a config file does not have.
+        getExportHtml={sourceLang ? undefined : getExportHtml}
         onExportSuccess={handleExportSuccess}
         onExportError={handleExportError}
         onToggleAI={aiEnabled ? handleToggleAI : undefined}
@@ -2266,6 +2282,7 @@ function AppContent() {
             >
               <CodeEditor
                 content={content}
+                language={sourceLang}
                 docSwapId={docSwapId}
                 onChange={handleContentChange}
                 onCursorChange={handleCursorChange}
@@ -2313,7 +2330,7 @@ function AppContent() {
                   preferable to a spinner that pre-empts the layout. */}
               <Suspense fallback={null}>
                 <MarkdownPreview
-                  content={deferredContent}
+                  content={markdownContent}
                   fileName={fileName || ""}
                   fileSize={fileSize}
                   onEditClick={handleToggleMode}
@@ -2342,7 +2359,7 @@ function AppContent() {
             </div>
           </div>
 
-          <ModeToggle mode={mode} onSetMode={setMode} aiPanelOpen={showAIPanel} />
+          {!sourceLang && <ModeToggle mode={mode} onSetMode={setMode} aiPanelOpen={showAIPanel} />}
 
           {/* Sidebar Panels — only mount when actually open so they don't
               load their module until first use. */}
@@ -2360,7 +2377,7 @@ function AppContent() {
             <Suspense fallback={null}>
               <TableOfContents
                 isOpen={showTOC}
-                content={deferredContent}
+                content={markdownContent}
                 onClose={closeAllPanels}
                 activeLine={mode === "preview" ? previewLine : cursorPosition.line}
               />

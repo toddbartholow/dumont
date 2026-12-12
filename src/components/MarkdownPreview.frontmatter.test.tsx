@@ -39,3 +39,34 @@ it("rewrites only the edited key's line, keeping comments and quoting", () => {
 
     expect(onContentChange).toHaveBeenCalledWith(content.replace("tags: [a, b]", "tags: [b]"));
 });
+
+it("reads a TOML block into the card and writes back only the edited value", () => {
+    const content = [
+        "+++",
+        "# Post metadata",
+        "title = 'Hello'  # shown in the tab",
+        'tags = ["a", "b"]',
+        "",
+        "[params]",
+        'author = "Kim"',
+        "+++",
+        "Body text.",
+    ].join("\n");
+    const onContentChange = vi.fn();
+    render(
+        <MarkdownPreview
+            content={content}
+            fileName="test.md"
+            fileSize={content.length}
+            onEditClick={() => {}}
+            onContentChange={onContentChange}
+        />,
+    );
+
+    expect(screen.getByText("params.author")).toBeTruthy();
+    expect(screen.queryByText(/Post metadata/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove a" }));
+
+    expect(onContentChange).toHaveBeenCalledWith(content.replace('tags = ["a", "b"]', 'tags = ["b"]'));
+});

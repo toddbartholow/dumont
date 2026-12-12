@@ -21,7 +21,8 @@ them; none of them in the way when you don't.
   your machine, and your own themes as JSON files dropped in a folder. They apply
   live too, and a contrast checker tells you when a color will be unreadable.
 - **A real editor.** CodeMirror 6, live preview, minimap, word wrap, typewriter
-  mode, find and replace, and a slash menu.
+  mode, find and replace, and a slash menu. TOML, YAML and JSON files open too,
+  in the editor.
 - **Math, diagrams, code.** KaTeX, Mermaid, and syntax highlighting that follows
   your theme.
 - **Exports that look like the app.** HTML, PDF and DOCX, with your theme and

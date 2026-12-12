@@ -11,6 +11,22 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+### Added
+
+- **TOML and JSON frontmatter.** A note that opens with a `+++` TOML block or
+  a JSON object, as Hugo and Zola write them, now gets the same Properties card
+  as YAML instead of showing the raw block as body text. Keys under a `[table]`
+  appear as `table.key`. Edits from the card rewrite only the value that
+  changed, so comments, quoting and layout stay as written.
+- **TOML, YAML and JSON files open in the editor.** File -> Open and
+  drag-and-drop accept `.toml`, `.yaml`, `.yml` and `.json`, highlighted in a
+  monospace face. A config file has no reader view, so it always opens in the
+  editor, and the next Markdown tab comes back in whatever view you left it in.
+  The Markdown helpers stay out of the way there: Enter does not continue a
+  list, paste inserts plain text, Tab indents with spaces, and Mod-/ comments
+  the line. The outline and export are off for these files. The file explorer,
+  search and backlinks still list Markdown only.
+
 ## [1.1.10] - 2026-12-11
 
 ### Added

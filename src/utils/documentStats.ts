@@ -29,7 +29,7 @@ export interface DocumentStats {
 // counts the words the reader shows.
 const stripFrontmatter = (s: string): string => {
     const m = matchFrontmatter(s);
-    return m ? s.slice(m[0].length) : s;
+    return m ? s.slice(m.block.length) : s;
 };
 const stripInlineCode = (s: string): string => s.replace(/`[^`\n]*`/g, "");
 

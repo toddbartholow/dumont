@@ -1,5 +1,11 @@
 /**
- * Lightweight YAML-frontmatter parser and surgical editor.
+ * Frontmatter: find the block at the top of a note, parse it, and edit it in
+ * place. Three formats, told apart by how the block opens:
+ *   - `---`  YAML, the common case, handled in this file
+ *   - `+++`  TOML, as Hugo and Zola write it (frontmatterToml.ts)
+ *   - `{`    a JSON object, as Hugo reads it (frontmatterJson.ts)
+ *
+ * The YAML side is a lightweight parser and surgical editor.
  *
  * Handles the subset of YAML that's actually used in markdown frontmatter:
  *   - scalar values (strings, numbers, booleans), quoted or plain, including a
@@ -17,15 +23,31 @@
  * the whole block from the parsed map threw all of that away on the first click.
  */
 
-export type FrontmatterValue = string | number | boolean | string[];
+import { matchJson, parseJson, updateJson } from "./frontmatterJson";
+import { looksLikeToml, parseToml, TOML_FENCE, updateToml } from "./frontmatterToml";
+import { sameValue, type FrontmatterValue } from "./frontmatterValue";
+
+export type { FrontmatterValue };
+
+export type FrontmatterFormat = "yaml" | "toml" | "json";
 
 export interface FrontmatterResult {
     /** Body markdown with the frontmatter block stripped. */
     body: string;
     /** Parsed key-value map. Empty object if no frontmatter present. */
     data: Record<string, FrontmatterValue>;
-    /** True if the source started with a valid `---\n...\n---\n` block. */
+    /** True if the source started with a valid YAML, TOML or JSON block. */
     hasFrontmatter: boolean;
+}
+
+export interface FrontmatterMatch {
+    format: FrontmatterFormat;
+    /** The whole block from the first character: fences, contents, and the line break after it. */
+    block: string;
+    /** What the format parser reads: between the fences, or the JSON object itself. */
+    inner: string;
+    /** Where `inner` starts in the source. */
+    innerStart: number;
 }
 
 // Closed by `---` or YAML's `...` end-of-document marker, on a line of its own.
@@ -50,9 +72,20 @@ function looksLikeYaml(yaml: string): boolean {
 }
 
 /** The frontmatter block at the start of `source`, or null if it has none. */
-export function matchFrontmatter(source: string): RegExpMatchArray | null {
-    const match = source.match(FM_REGEX);
-    return match && looksLikeYaml(match[1]) ? match : null;
+export function matchFrontmatter(source: string): FrontmatterMatch | null {
+    const fenced = (format: FrontmatterFormat, m: RegExpMatchArray): FrontmatterMatch => ({
+        format,
+        block: m[0],
+        inner: m[1],
+        innerStart: m[0].indexOf("\n") + 1,
+    });
+    const yaml = source.match(FM_REGEX);
+    if (yaml && looksLikeYaml(yaml[1])) return fenced("yaml", yaml);
+    const toml = source.match(TOML_FENCE);
+    if (toml && looksLikeToml(toml[1])) return fenced("toml", toml);
+    const json = matchJson(source);
+    if (json) return { format: "json", ...json, innerStart: 0 };
+    return null;
 }
 
 const stripQuotes = (s: string): string => {
@@ -250,10 +283,12 @@ export function parseFrontmatter(source: string): FrontmatterResult {
         return { body: source, data: {}, hasFrontmatter: false };
     }
 
-    const body = source.slice(match[0].length);
+    const body = source.slice(match.block.length);
+    if (match.format === "toml") return { body, data: parseToml(match.inner), hasFrontmatter: true };
+    if (match.format === "json") return { body, data: parseJson(match.inner), hasFrontmatter: true };
     const data: Record<string, FrontmatterValue> = {};
     // A repeated key: the last one wins, as in the YAML parsers that allow it.
-    for (const e of scanEntries(match[1].split(/\r?\n/))) data[e.key] = e.value;
+    for (const e of scanEntries(match.inner.split(/\r?\n/))) data[e.key] = e.value;
     return { body, data, hasFrontmatter: true };
 }
 
@@ -299,23 +334,6 @@ function formatLike(v: string | number | boolean, raw: string): string {
     }
     if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) return quoteDouble(v);
     return formatScalar(v);
-}
-
-/**
- * Whether the card left a value alone.
- *
- * A text input cannot hold a newline: the browser strips them from its value. So
- * a multi-line value that comes back with exactly its newlines missing was only
- * focused and blurred, not edited, and must not be flattened onto one line.
- */
-function sameValue(next: FrontmatterValue, old: FrontmatterValue): boolean {
-    if (Array.isArray(next) && Array.isArray(old)) {
-        return next.length === old.length && next.every((x, i) => x === old[i]);
-    }
-    if (typeof next === "string" && typeof old === "string" && old.includes("\n")) {
-        return next === old || next === old.replace(/[\r\n]/g, "");
-    }
-    return next === old;
 }
 
 /** Indices into `old` removed to get `next`, or null if `next` is not `old` minus some items. */
@@ -386,11 +404,16 @@ export function updateFrontmatter(source: string, next: Record<string, Frontmatt
         return Object.keys(next).length > 0 ? serializeFrontmatter(next, source) : source;
     }
 
+    const innerEnd = match.innerStart + match.inner.length;
+    const splice = (inner: string | null) =>
+        // null: no key is left, so the block goes, as serializing an empty map always did.
+        inner === null ? source.slice(match.block.length) : source.slice(0, match.innerStart) + inner + source.slice(innerEnd);
+    if (match.format === "toml") return splice(updateToml(match.inner, next));
+    if (match.format === "json") return splice(updateJson(match.inner, next));
+
     const has = (k: string) => Object.prototype.hasOwnProperty.call(next, k);
-    const eol = match[0].includes("\r\n") ? "\r\n" : "\n";
-    const yamlStart = match[0].indexOf("\n") + 1;
-    const yamlEnd = yamlStart + match[1].length;
-    const lines = match[1].split(/\r?\n/);
+    const eol = match.block.includes("\r\n") ? "\r\n" : "\n";
+    const lines = match.inner.split(/\r?\n/);
     const entries = scanEntries(lines);
 
     // A repeated key: the card shows, and so edits, the last one.
@@ -420,8 +443,5 @@ export function updateFrontmatter(source: string, next: Record<string, Frontmatt
         lines.splice(at, 0, ...added);
     }
 
-    // Nothing left at all: drop the block, as serializing an empty map always did.
-    if (lines.every((l) => !l.trim())) return source.slice(match[0].length);
-
-    return source.slice(0, yamlStart) + lines.join(eol) + source.slice(yamlEnd);
+    return splice(lines.every((l) => !l.trim()) ? null : lines.join(eol));
 }

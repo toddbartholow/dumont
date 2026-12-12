@@ -452,7 +452,7 @@ function CodeBlock({ children, ...rest }: React.HTMLAttributes<HTMLPreElement>) 
     );
 }
 
-/** Render YAML frontmatter as a collapsible, editable metadata card. */
+/** Render frontmatter (YAML, TOML or JSON) as a collapsible, editable metadata card. */
 function FrontmatterCard({
     data,
     editable,
@@ -954,9 +954,9 @@ function MarkdownPreviewImpl({
         },
     }), [baseDir, filePath, handleTaskToggle, onWikilinkClick, onNavigateRelative]);
 
-    // Parse YAML frontmatter once per content change. We render it as a
-    // metadata card and pass the *body* (without the --- block) to react-markdown
-    // so the raw YAML doesn't appear as a thematic break + heading.
+    // Parse frontmatter (YAML, TOML or JSON) once per content change. We render
+    // it as a metadata card and pass the *body* (without the block) to
+    // react-markdown so the raw YAML doesn't appear as a thematic break + heading.
     // Frontmatter is stripped from the rendered body, so data-source-line values
     // are body-relative. Add the stripped line count back so the line we report
     // is CONTENT-relative — matching the editor caret line and the TOC's heading
