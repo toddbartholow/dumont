@@ -11,6 +11,8 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+## [1.1.13] - 2026-12-13
+
 ### Added
 
 - **Minimap in Reader mode.** Turn on *Reader minimap* in Settings -> Editor
