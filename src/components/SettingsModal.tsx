@@ -331,6 +331,7 @@ export function SettingsModal({ isOpen, onClose, initialJson = false, onAiKeyPre
     const [autoSave, setAutoSave] = useSetting<boolean>("files.autoSave");
     const [openInReader, setOpenInReader] = useSetting<boolean>("files.openInReader");
     const [minimap, setMinimap] = useSetting<boolean>("editor.minimap");
+    const [readerMinimap, setReaderMinimap] = useSetting<boolean>("editor.readerMinimap");
     const [history, setHistory] = useSetting<boolean>("files.history");
     const [historyLimit, setHistoryLimit] = useSetting<number>("files.historyLimit");
     const [historyInterval, setHistoryInterval] = useSetting<number>("files.historyInterval");
@@ -849,6 +850,10 @@ export function SettingsModal({ isOpen, onClose, initialJson = false, onAiKeyPre
                                 {matches("minimap") && (
                                     <ToggleRow label="Minimap" description="Show a document overview in the editor's right margin" checked={minimap}
                                         onChange={setMinimap} />
+                                )}
+                                {matches("reader minimap") && (
+                                    <ToggleRow label="Reader minimap" description="Show a floating document overview in the upper-right corner of Reader mode" checked={readerMinimap}
+                                        onChange={setReaderMinimap} />
                                 )}
                                 {matches("spell check") && (
                                     <ToggleRow label="Spell check" description="Underline misspelled words while you type" checked={spellCheck}

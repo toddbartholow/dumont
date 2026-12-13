@@ -1115,3 +1115,29 @@ describe("App side panel layout", () => {
         expect(screen.getByRole("tablist").parentElement!.style.paddingLeft).toBe("var(--panel-inset-left)");
     });
 });
+
+describe("App reader minimap", () => {
+    it("shows the floating minimap in Reader mode only and hides it in Split and Code views", async () => {
+        render(
+            <TestProviders settings={{ "editor.readerMinimap": true, "editor.minimap": false }}>
+                <App />
+            </TestProviders>,
+        );
+        await openViaDialog("/notes/a.md", "# Title\n\nSome prose.\n");
+
+        // Opens in Reader mode by default: floating reader minimap is mounted.
+        await waitFor(() => expect(document.querySelector("[data-reader-minimap]")).toBeTruthy(), { timeout: 10_000 });
+
+        // Switch to Split view: reader minimap hides.
+        fireEvent.click(screen.getByRole("button", { name: "Split view" }));
+        await waitFor(() => expect(document.querySelector("[data-reader-minimap]")).toBeNull());
+
+        // Switch to Code mode: still hidden.
+        fireEvent.click(screen.getByRole("button", { name: "Code editor" }));
+        expect(document.querySelector("[data-reader-minimap]")).toBeNull();
+
+        // Back to Reader mode: appears again.
+        fireEvent.click(screen.getByRole("button", { name: "Reader mode" }));
+        await waitFor(() => expect(document.querySelector("[data-reader-minimap]")).toBeTruthy());
+    });
+});

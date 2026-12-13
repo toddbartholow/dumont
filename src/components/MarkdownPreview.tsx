@@ -15,6 +15,7 @@ import { parseFrontmatter, updateFrontmatter, type FrontmatterValue } from "../u
 import { READER_WIDTHS, DEFAULT_READER_WIDTH } from "../utils/readerWidth";
 import type { Scroller } from "../utils/scrollSync";
 import { MermaidBlock } from "./MermaidBlock";
+import { ReaderMinimap } from "./ReaderMinimap";
 import { isMermaidLanguage } from "../utils/mermaidLanguage";
 import { slugify, createSlugger } from "../utils/slugify";
 import { rewriteWikilinksOutsideCode } from "../utils/wikilinkRewrite";
@@ -195,6 +196,10 @@ interface MarkdownPreviewProps {
     onNavigateRelative?: (href: string) => void;
     /** Reading column tier: "narrow" | "medium" | "wide" | "full". */
     readerWidth?: string;
+    /** Show a floating document overview in the upper-right corner of Reader mode. */
+    minimap?: boolean;
+    /** True while the Reader find bar is open, so the floating minimap shifts below it. */
+    findBarOpen?: boolean;
     /** Show a toast, e.g. when a link to a file next to the document can't be followed. */
     onNotify?: (message: string, type: "info" | "error") => void;
 }
@@ -684,9 +689,12 @@ function MarkdownPreviewImpl({
     onWikilinkClick,
     onNavigateRelative,
     readerWidth,
+    minimap = false,
+    findBarOpen = false,
     onNotify,
 }: MarkdownPreviewProps) {
     const mainRef = useRef<HTMLElement>(null);
+    const columnRef = useRef<HTMLDivElement>(null);
     // Through a ref so a new callback identity never rebuilds the components map.
     const onNotifyRef = useRef(onNotify);
     onNotifyRef.current = onNotify;
@@ -1149,50 +1157,64 @@ function MarkdownPreviewImpl({
 
     return (
         <>
-            <main
-                ref={mainRef}
-                className="flex-1 overflow-y-auto bg-[var(--bg-primary)] transition-colors"
-            >
-                <div
-                    className="reader-column mx-auto px-8 py-12"
-                    style={{
-                        "--reader-measure": readerVars.measure,
-                        "--reader-wide": readerVars.wide,
-                    } as React.CSSProperties}
+            <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
+                <main
+                    ref={mainRef}
+                    className="reader-pane flex-1 overflow-y-auto bg-[var(--bg-primary)] transition-colors"
                 >
-                    {hasFrontmatter && (
-                        <div className="reader-measure">
-                            <FrontmatterCard
-                                data={frontmatter}
-                                editable={!!onContentChange}
-                                onChange={(next) => {
-                                    if (!onContentChange) return;
-                                    onContentChange(updateFrontmatter(content, next));
-                                }}
-                            />
-                        </div>
-                    )}
                     <div
-                        className="markdown-body"
-                        ref={markdownBodyRef}
-                        // Copy without the heading permalink icon and code-block
-                        // button text (utils/previewCopy).
-                        onCopy={handleCopy}
+                        ref={columnRef}
+                        className="reader-column mx-auto px-8 py-12"
+                        // Reserves room for the floating minimap (index.css).
+                        data-minimap-gutter={minimap || undefined}
+                        style={{
+                            "--reader-measure": readerVars.measure,
+                            "--reader-wide": readerVars.wide,
+                        } as React.CSSProperties}
                     >
-                        <Markdown
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            remarkPlugins={remarkPlugins as any}
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            rehypePlugins={rehypePlugins as any}
-                            remarkRehypeOptions={REMARK_REHYPE_OPTIONS}
-                            urlTransform={mdUrlTransform}
-                            components={components}
+                        {hasFrontmatter && (
+                            <div className="reader-measure">
+                                <FrontmatterCard
+                                    data={frontmatter}
+                                    editable={!!onContentChange}
+                                    onChange={(next) => {
+                                        if (!onContentChange) return;
+                                        onContentChange(updateFrontmatter(content, next));
+                                    }}
+                                />
+                            </div>
+                        )}
+                        <div
+                            className="markdown-body"
+                            ref={markdownBodyRef}
+                            // Copy without the heading permalink icon and code-block
+                            // button text (utils/previewCopy).
+                            onCopy={handleCopy}
                         >
-                            {renderedBody}
-                        </Markdown>
+                            <Markdown
+                                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                                remarkPlugins={remarkPlugins as any}
+                                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                                rehypePlugins={rehypePlugins as any}
+                                remarkRehypeOptions={REMARK_REHYPE_OPTIONS}
+                                urlTransform={mdUrlTransform}
+                                components={components}
+                            >
+                                {renderedBody}
+                            </Markdown>
+                        </div>
                     </div>
-                </div>
-            </main>
+                </main>
+                {minimap && (
+                    <ReaderMinimap
+                        scrollRef={mainRef}
+                        contentRef={columnRef}
+                        content={parsedBody}
+                        findBarOpen={findBarOpen}
+                        readerWidth={readerWidth}
+                    />
+                )}
+            </div>
 
             {zoomImage && (
                 <div

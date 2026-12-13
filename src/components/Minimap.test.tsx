@@ -6,7 +6,7 @@ import { describe, it, expect, beforeAll, afterEach } from "vitest";
 import { render, waitFor, cleanup } from "@testing-library/react";
 import { CodeEditor } from "./CodeEditor";
 import { MINIMAP_WIDTH } from "./Minimap";
-import { wordRuns, rowsForLine, rowHeight, sliderRect, mapOffset } from "../utils/minimapGeometry";
+import { wordRuns, rowsForLine, rowHeight, sliderRect, mapOffset, readerCardViewportHeight } from "../utils/minimapGeometry";
 import { TestProviders } from "../test/providers";
 import { installCodeMirrorDomPolyfills } from "../test/codemirrorDom";
 
@@ -123,6 +123,19 @@ describe("minimap geometry", () => {
                 expect(mapOffset(mapH, COLUMN, f)).toBeGreaterThanOrEqual(0);
             }
         }
+    });
+
+    it("sizes the floating reader card to fit short docs and cap long ones", () => {
+        // Short doc shrinks to its map height, down to the 48px floor.
+        expect(readerCardViewportHeight(120, 800)).toBe(120);
+        expect(readerCardViewportHeight(16, 800)).toBe(48);
+        // Long doc caps at 280px on tall panes.
+        expect(readerCardViewportHeight(2000, 800)).toBe(280);
+        // Shorter pane caps at 42% of pane height so it clears the bottom mode toggle.
+        expect(readerCardViewportHeight(2000, 500)).toBe(210);
+        // Zero inputs never produce NaN or negative heights.
+        expect(readerCardViewportHeight(0, 800)).toBe(0);
+        expect(readerCardViewportHeight(200, 0)).toBe(0);
     });
 });
 

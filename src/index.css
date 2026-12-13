@@ -433,6 +433,31 @@ select:focus-visible,
   container-type: inline-size;
 }
 
+/* Room for the Reader minimap (components/ReaderMinimap.tsx), an 80px card that
+   floats over the top-right of the pane. Without this the default tier's code
+   blocks, and its prose on anything under ~1270px, run underneath it.
+
+   The column's right padding grows from its usual 2rem by exactly enough to
+   keep its content 8px clear of the card: 88px (card + gap) less the 2rem it
+   already has, minus whatever the centered column leaves free on its right,
+   (100% - --reader-wide) / 2. So it is the full amount when the column fills
+   the pane and nothing at all once the pane is wide enough to clear the card on
+   its own. 100% is the pane's width, which is the column's containing block.
+
+   .reader-pane (the scroller) is the query container: below 420px the card is
+   hidden (READER_MINIMAP_MIN_PANE_WIDTH), so the gutter goes with it. Keep 80px
+   and 420px in step with READER_MINIMAP_WIDTH and READER_MINIMAP_MIN_PANE_WIDTH
+   in utils/readerMinimapLayout.ts. */
+.reader-pane {
+  container: reader-pane / inline-size;
+}
+
+@container reader-pane (min-width: 420px) {
+  .reader-column[data-minimap-gutter] {
+    padding-right: calc(2rem + clamp(0px, (88px - 2rem) - (100% - var(--reader-wide, 1400px)) / 2, 88px - 2rem));
+  }
+}
+
 /* Prose, and the frontmatter card, sit at the measure, centered in the column. */
 .reader-measure {
   max-width: var(--reader-measure, 1024px);

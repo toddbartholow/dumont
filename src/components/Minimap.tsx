@@ -1,22 +1,12 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { EditorView } from "@codemirror/view";
 import { useTheme } from "../context/useTheme";
-import { mapOffset, rowHeight, rowsForLine, sliderRect, wordRuns } from "../utils/minimapGeometry";
+import { mapOffset, sliderRect } from "../utils/minimapGeometry";
+import { MINIMAP_PAD_X, paintMinimapCanvas } from "../utils/minimapCanvas";
 
 /** Width of the minimap column, px. Mirrored by the width the editor container
  *  reserves in CodeEditor.tsx — keep the two in step. */
 export const MINIMAP_WIDTH = 80;
-
-const PAD_X = 4;
-/** Columns that fit across the overview. Text past this is clipped rather than
- *  squeezed, so the character width stays constant and indentation still reads. */
-const MAX_LINE_CHARS = 110;
-/** Never paint a run thinner than this, so a one-character word is still visible. */
-const MIN_RUN_W = 1;
-/** Never paint a row shorter than this. */
-const MIN_BAR_H = 1;
-/** Upper bound on geometry lookups per repaint — see the sampling note in draw(). */
-const MAX_SAMPLED_LINES = 4000;
 
 interface MinimapProps {
     view: EditorView;
@@ -26,21 +16,6 @@ interface MinimapProps {
     /** Whether the editor wraps long lines. Decides how many rows a line occupies
      *  in the overview, so the map has to be repainted when it changes. */
     wordWrap: boolean;
-}
-
-type Kind = "heading" | "code" | "quote" | "list" | "text";
-
-/** Classify a line from its markdown prefix. A regex, not a Lezer walk: the
- *  minimap only needs a color per line, and this runs over the whole document
- *  on every redraw. */
-function classify(text: string): Kind {
-    const t = text.trimStart();
-    if (t === "") return "text";
-    if (t.startsWith("#")) return "heading";
-    if (t.startsWith("```") || t.startsWith("~~~") || /^ {4,}\S/.test(text)) return "code";
-    if (t.startsWith(">")) return "quote";
-    if (/^([-*+]|\d+[.)])\s/.test(t)) return "list";
-    return "text";
 }
 
 /**
@@ -124,92 +99,24 @@ export function Minimap({ view, content, wordWrap }: MinimapProps) {
         const wrap = wrapRef.current;
         if (!canvas || !wrap) return;
 
-        const cssW = MINIMAP_WIDTH - PAD_X * 2;
+        const cssW = MINIMAP_WIDTH - MINIMAP_PAD_X * 2;
         const columnH = wrap.clientHeight;
         // display:none (reader mode) or nothing laid out yet: bail before dividing.
         if (!columnH) return;
 
         const doc = view.state.doc;
-        const cols = columnsPerRow();
-
-        // Lay the map out ourselves, from the text. Deliberately NOT from
-        // view.lineBlockAt(): those positions and heights are CodeMirror's
-        // ESTIMATES for lines it has not rendered, revised as they scroll into
-        // view — so taking the layout from them meant the map re-laid itself out
-        // under the slider as you scrolled, bars moving and their words
-        // redistributing. This model depends only on the text and the character
-        // width, and so holds perfectly still.
-        const step = Math.max(1, Math.ceil(doc.lines / MAX_SAMPLED_LINES));
-        const rows: { row: number; span: number; text: string; kind: Kind }[] = [];
-        let totalRows = 0;
-        for (let n = 1; n <= doc.lines; n += step) {
-            const line = doc.line(n);
-            const span = rowsForLine(line.length, cols);
-            if (line.length > 0) {
-                rows.push({ row: totalRows, span, text: line.text, kind: classify(line.text) });
-            }
-            totalRows += span;
-        }
-        if (!totalRows) return;
-
-        const rowH = rowHeight(totalRows);
-        const cssH = Math.max(1, Math.ceil(totalRows * rowH));
+        // Lay the map out ourselves, from the text, not from view.lineBlockAt():
+        // CodeMirror revises height estimates as lines scroll into view, which
+        // would make the overview jump under the slider.
+        const cssH = paintMinimapCanvas(
+            canvas,
+            { count: doc.lines, lineAt: (i) => doc.line(i + 1).text },
+            columnsPerRow(),
+            cssW,
+        );
+        if (!cssH) return;
         setMapHeight(cssH);
         mapHeightRef.current = cssH;
-
-        const dpr = window.devicePixelRatio || 1;
-        canvas.width = Math.max(1, Math.round(cssW * dpr));
-        canvas.height = Math.max(1, Math.round(cssH * dpr));
-        canvas.style.width = `${cssW}px`;
-        canvas.style.height = `${cssH}px`;
-
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, cssW, cssH);
-
-        const css = getComputedStyle(document.documentElement);
-        const colors: Record<Kind, string> = {
-            heading: css.getPropertyValue("--syntax-h1").trim() || "#888",
-            code: css.getPropertyValue("--syntax-code").trim() || "#888",
-            quote: css.getPropertyValue("--syntax-quote").trim() || "#888",
-            list: css.getPropertyValue("--syntax-list").trim() || "#888",
-            // NOT --text-secondary. That token is bound by a contrast floor (it
-            // labels real UI), and raising it for AA made the overview brighter
-            // than the document it summarizes. The minimap is decorative and
-            // aria-hidden, so no contrast rule applies to it — it should read as
-            // a faint shadow of the text, never compete with it.
-            text: css.getPropertyValue("--text-muted").trim() || "#888",
-        };
-
-        // Fixed column width, so a word always lands at its real indent — the
-        // overview reads like text rather than like a bar chart of line lengths.
-        const colW = cssW / MAX_LINE_CHARS;
-        const barH = Math.max(MIN_BAR_H, rowH);
-
-        for (const { row, span, text, kind } of rows) {
-            // Solid bars carry far more ink than the thin antialiased glyphs they
-            // stand for, so at full strength the overview reads BRIGHTER than the
-            // document. Held well back: prose recedes, structure stays picked out.
-            ctx.globalAlpha = kind === "text" ? 0.42 : 0.6;
-            ctx.fillStyle = colors[kind];
-
-            // A wrapped paragraph is ONE logical line across many rows. Paint each
-            // row, or it smears into a single tall block and the texture is lost.
-            const perRow = Math.ceil(text.length / span);
-            for (let r = 0; r < span; r++) {
-                const slice = span === 1 ? text : text.slice(r * perRow, (r + 1) * perRow);
-                if (!slice) continue;
-                const y = (row + r) * rowH;
-
-                for (const run of wordRuns(slice, MAX_LINE_CHARS)) {
-                    const x = run.start * colW;
-                    const w = Math.max(MIN_RUN_W, (run.end - run.start) * colW);
-                    ctx.fillRect(x, y, w, barH);
-                }
-            }
-        }
-        ctx.globalAlpha = 1;
     }, [view, columnsPerRow]);
 
     /**
@@ -333,7 +240,7 @@ export function Minimap({ view, content, wordWrap }: MinimapProps) {
                 ref={canvasRef}
                 className="absolute top-0 will-change-transform"
                 style={{
-                    left: PAD_X,
+                    left: MINIMAP_PAD_X,
                     height: mapHeight || undefined,
                     transform: `translateY(${-offset}px)`,
                 }}

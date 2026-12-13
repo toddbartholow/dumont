@@ -27,6 +27,7 @@ describe("completion", () => {
         const r = completeAt(`{\n  |\n}`);
         const labels = r!.options.map((o) => o.label);
         expect(labels).toContain(`"editor.minimap"`);
+        expect(labels).toContain(`"editor.readerMinimap"`);
         expect(labels).toContain(`"appearance.theme"`);
     });
 

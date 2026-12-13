@@ -72,6 +72,8 @@ export interface PaletteCommandsInput {
     setToolbarVisible: (v: boolean | ((prev: boolean) => boolean)) => void;
     minimapEnabled: boolean;
     setMinimapEnabled: (v: boolean | ((prev: boolean) => boolean)) => void;
+    readerMinimapEnabled: boolean;
+    setReaderMinimapEnabled: (v: boolean | ((prev: boolean) => boolean)) => void;
     aiEnabled: boolean;
     theme: Theme;
     setTheme: (t: Theme) => void;
@@ -106,6 +108,7 @@ export function usePaletteCommands(input: PaletteCommandsInput): PaletteCommand[
         typewriterModeEnabled, setTypewriterModeEnabled,
         toolbarVisible, setToolbarVisible,
         minimapEnabled, setMinimapEnabled,
+        readerMinimapEnabled, setReaderMinimapEnabled,
         aiEnabled, theme, setTheme,
         tabs, activeTabId, activateTab, deferredContent,
         showToast,
@@ -249,6 +252,14 @@ export function usePaletteCommands(input: PaletteCommandsInput): PaletteCommand[
           icon: "map",
           keywords: "minimap overview map editor margin",
           run: () => setMinimapEnabled((v) => !v),
+        });
+        items.push({
+          id: "view.readerMinimap",
+          label: readerMinimapEnabled ? "Hide reader minimap" : "Show reader minimap",
+          section: "View",
+          icon: "map",
+          keywords: "minimap overview map reader preview corner",
+          run: () => setReaderMinimapEnabled((v) => !v),
         });
         items.push({
           id: "search.files",
@@ -440,6 +451,7 @@ export function usePaletteCommands(input: PaletteCommandsInput): PaletteCommand[
       typewriterModeEnabled, setTypewriterModeEnabled,
       toolbarVisible, setToolbarVisible,
       aiEnabled, minimapEnabled, setMinimapEnabled,
+      readerMinimapEnabled, setReaderMinimapEnabled,
       theme, setTheme,
     ]);
 

@@ -120,3 +120,39 @@ export function wordRuns(text: string, maxCols: number): Run[] {
     if (start >= 0) runs.push({ start, end: Math.min(col, maxCols) });
     return runs;
 }
+
+/**
+ * Height of the floating Reader-mode minimap's viewport area, px.
+ *
+ * Unlike the editor's full-height margin strip, the Reader minimap floats as a
+ * compact card in the upper-right corner. It shrinks to fit short documents and
+ * caps at the lesser of `maxHeight` and `maxPaneFraction` of the pane height so
+ * it always stays well clear of the bottom-right mode toggle.
+ */
+export function readerCardViewportHeight(
+    mapH: number,
+    paneH: number,
+    maxHeight = 280,
+    maxPaneFraction = 0.42,
+    minHeight = 48,
+): number {
+    if (paneH <= 0 || mapH <= 0) return 0;
+    const cap = Math.min(maxHeight, Math.floor(paneH * maxPaneFraction));
+    if (cap <= 0) return 0;
+    return Math.min(cap, Math.max(Math.min(minHeight, cap), mapH));
+}
+
+/**
+ * Pixels of overview per pixel of rendered Reader document.
+ *
+ * The Reader minimap is the rendered page shrunk uniformly, so a block's place
+ * in the map is its place on the page times this factor, and the slider frames
+ * exactly what the pane shows. One line of prose maps to one MINIMAP_ROW_H row,
+ * which keeps the texture the editor's overview has. A document too tall for a
+ * sane canvas is compressed to MAX_MAP_H, as in rowHeight().
+ */
+export function readerMapScale(docH: number, proseLineH: number): number {
+    if (!(docH > 0)) return 0;
+    const perLine = MINIMAP_ROW_H / Math.max(1, proseLineH);
+    return Math.min(perLine, MAX_MAP_H / docH);
+}

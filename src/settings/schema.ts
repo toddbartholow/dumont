@@ -169,6 +169,13 @@ export const SETTINGS: readonly SettingDef[] = [
         default: false,
         description: "Show a document overview in the editor's right margin.",
     },
+    {
+        key: "editor.readerMinimap",
+        group: "editor",
+        type: "boolean",
+        default: false,
+        description: "Show a floating document overview in the upper-right corner of Reader mode.",
+    },
 
     // --- files ---
     {

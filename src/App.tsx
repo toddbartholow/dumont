@@ -293,6 +293,7 @@ function AppContent() {
   const [readerWidth] = useSetting<string>("appearance.readerWidth");
   const [spellCheckEnabled] = useSetting<boolean>("editor.spellCheck");
   const [minimapEnabled, setMinimapEnabled] = useSetting<boolean>("editor.minimap");
+  const [readerMinimapEnabled, setReaderMinimapEnabled] = useSetting<boolean>("editor.readerMinimap");
   const [autoSaveEnabled] = useSetting<boolean>("files.autoSave");
   const [historyEnabled, setHistoryEnabled] = useSetting<boolean>("files.history");
   const [historyLimit] = useSetting<number>("files.historyLimit");
@@ -2058,6 +2059,7 @@ function AppContent() {
     typewriterModeEnabled, setTypewriterModeEnabled,
     toolbarVisible, setToolbarVisible,
     minimapEnabled, setMinimapEnabled,
+    readerMinimapEnabled, setReaderMinimapEnabled,
     aiEnabled, theme, setTheme,
     tabs, activeTabId, activateTab, deferredContent: markdownContent,
     showToast,
@@ -2343,6 +2345,8 @@ function AppContent() {
                   onWikilinkClick={handleWikilinkClick}
                   onNavigateRelative={handleNavigateRelative}
                   readerWidth={readerWidth}
+                  minimap={readerMinimapEnabled && mode === "preview"}
+                  findBarOpen={previewFindOpen}
                   onNotify={showToast}
                 />
               </Suspense>

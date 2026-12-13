@@ -11,6 +11,18 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+### Added
+
+- **Minimap in Reader mode.** Turn on *Reader minimap* in Settings -> Editor
+  (`editor.readerMinimap`, or *Show reader minimap* in the command palette) to
+  show a borderless document overview tucked into the upper-right corner against
+  the scrollbar. The overview is the rendered page in miniature, so images,
+  diagrams and the frontmatter card take their real space and a click lands
+  where the map says. The reading column makes room for it rather than running
+  underneath. It is independent of the editor minimap, stays out of Split view,
+  shifts below the find bar when Find is open, and supports clicking, dragging
+  and wheel scrolling.
+
 ## [1.1.12] - 2026-12-12
 
 ### Fixed
