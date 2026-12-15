@@ -55,7 +55,7 @@ export const THEME_TOKEN_NAMES = [
     "--text-secondary",
     "--text-muted",
 
-    // Accent. See CLAUDE.md on which of these to reach for: --accent is for
+    // Accent. Which of these to reach for: --accent is for
     // FILLS, --focus-ring for keyboard cursors and active borders. They are not
     // interchangeable, and on vs2017 they are deliberately different colors.
     "--accent",

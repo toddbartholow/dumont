@@ -3,7 +3,7 @@
 
 /**
  * The Content-Security-Policy is the second, independent layer under the Markdown
- * sanitizer (see xssSanitize.test.tsx and .claude/security-audit.md). Even if a
+ * sanitizer (see xssSanitize.test.tsx). Even if a
  * script ever reached the webview, `script-src 'self'` stops it from running. That
  * makes this one line load-bearing: with arbitrary file read and write exposed over
  * IPC, script execution in the webview is host RCE.

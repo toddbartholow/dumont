@@ -6,8 +6,8 @@
  *
  * A Markdown document is untrusted content (it is shared, mailed, pulled off the
  * web), and the preview renders it inside a webview that can reach native code
- * through the Tauri IPC bridge, which exposes arbitrary file read and write (see
- * .claude/security-audit.md, finding 1). So a single script that runs in the
+ * through the Tauri IPC bridge, which exposes arbitrary file read and write. So a
+ * single script that runs in the
  * preview is host RCE, and the ONLY thing standing between a hostile `.md` and that
  * is the sanitize step. This test exists so a regression in the schema, the plugin
  * order, or a dependency bump cannot ship without turning this suite red.
