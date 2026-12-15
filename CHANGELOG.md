@@ -11,6 +11,8 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+## [1.1.14] - 2026-12-15
+
 ### Changed
 
 - **New app identifier, `com.toddbartholow.dumont`.** Settings, open tabs and
