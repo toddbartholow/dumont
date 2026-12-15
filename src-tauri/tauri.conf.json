@@ -36,7 +36,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU4QzA2MkFBNDkxN0MwNwpSV1FIZkpHa0tnYU1CWnF3Vi9PemJOT1VxYjkrNnkvcHRmQ3pNdGNtRHNVZnhtdEo1TzdqUzg3dgo=",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZEMzg2NzVCNTFBM0EyNjkKUldScG9xTlJXMmM0L1JZTFZVejhVNW0rRG9XYjFBM09NRDF2TVU0QXFYQ3BQWlhXVy9aSjc3UDAK",
       "endpoints": [
         "https://github.com/toddbartholow/dumont/releases/latest/download/latest.json"
       ]

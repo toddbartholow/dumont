@@ -16,6 +16,9 @@ divider is the upstream project's changelog, retained for provenance.
 - **New app identifier, `com.toddbartholow.dumont`.** Settings, open tabs and
   recent files start fresh, because the identifier names the folder they are
   kept in. The AI API key is in the OS keychain and carries over.
+- **Updates are signed with a new key.** Version 1.1.13 and earlier will not
+  install this update; download and install it by hand once, and the in-app
+  updater works again from then on.
 
 ## [1.1.13] - 2026-12-13
 
