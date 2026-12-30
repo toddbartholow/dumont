@@ -25,6 +25,8 @@ divider is the upstream project's changelog, retained for provenance.
 - **API keys are tied to their service address.** Check the address in
   Settings → AI and choose **Use previous key here** to reconnect an existing
   key after upgrading.
+- **Patched the Linux D-Bus dependencies.** Updated `zbus` and `zvariant` to
+  address RUSTSEC-2026-0724, RUSTSEC-2026-0740, and RUSTSEC-2026-0741.
 
 ## [1.1.14] - 2026-12-15
 
