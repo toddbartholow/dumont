@@ -11,6 +11,8 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+## [1.1.15] - 2026-12-30
+
 - **Unsaved drafts recover after an unexpected exit.** Dumont keeps a local
   recovery copy of dirty tabs and remembers files it could not reopen,
   including notes on an unavailable drive.
