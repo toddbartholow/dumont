@@ -18,8 +18,8 @@ const SettingsJsonEditor = lazy(() =>
 // because a config file is plaintext and a credential is not a preference. The
 // endpoint and the model ARE settings and are read through useSetting below. The
 // stored key is never read back into the webview (SECURITY-01); the field can only
-// SET a new one or report, via aiKeyPresent(), that one exists.
-import { setAIKey, aiKeyPresent } from "../utils/persistence";
+// set a new credential or check its status for the displayed address.
+import { setAIKey, aiKeyStatus, approveAIKey, type AIKeyStatus } from "../utils/persistence";
 import { AI_PROVIDERS, matchProvider, type AIProvider } from "../utils/aiProviders";
 import { attachFocusTrap } from "../utils/focusTrap";
 import { isValidEndpoint, runAIAction } from "../utils/aiAssist";
@@ -44,10 +44,8 @@ interface SettingsModalProps {
     /** Open straight into the raw JSON view. The command palette's "Open Settings
      *  (JSON)" lands here, as in VS Code. */
     initialJson?: boolean;
-    /** Called after the AI key field is committed, with whether a key is now saved.
-     *  Lets the parent keep its "a key exists" state accurate without ever reading
-     *  the value, and without racing the write (SECURITY-01). */
-    onAiKeyPresenceChange?: (present: boolean) => void;
+    onAiKeyChange?: () => void;
+    onAiKeyError?: (message: string) => void;
 }
 
 type Section = "appearance" | "editor" | "ai" | "about";
@@ -236,7 +234,7 @@ function NumberRow({ settingKey, label, description, value, onChange, suffix }: 
     );
 }
 
-export function SettingsModal({ isOpen, onClose, initialJson = false, onAiKeyPresenceChange }: SettingsModalProps) {
+export function SettingsModal({ isOpen, onClose, initialJson = false, onAiKeyChange, onAiKeyError }: SettingsModalProps) {
     const dialogRef = useRef<HTMLDivElement>(null);
     const [section, setSection] = useState<Section>("appearance");
     const [filter, setFilter] = useState("");
@@ -366,10 +364,21 @@ export function SettingsModal({ isOpen, onClose, initialJson = false, onAiKeyPre
     // is unreadable from the webview (SECURITY-01), so it cannot be pre-filled.
     const [ai, setAi] = useState({ endpoint, model, apiKey: "" });
 
-    // Whether a key is already saved, so the field can say so and mask it, without
-    // ever showing the value. Re-checked after a save.
-    const [keySaved, setKeySaved] = useState(false);
-    useEffect(() => { void aiKeyPresent().then(setKeySaved); }, []);
+    const [keyStatus, setKeyStatus] = useState<{ endpoint: string; status: AIKeyStatus }>();
+    const [keyRevision, setKeyRevision] = useState(0);
+    const [keyBusy, setKeyBusy] = useState(false);
+    const [keyError, setKeyError] = useState("");
+    const keyWriteRef = useRef<Promise<boolean> | null>(null);
+    useEffect(() => {
+        let current = true;
+        void aiKeyStatus(endpoint).then((status) => {
+            if (current) setKeyStatus({ endpoint, status });
+        });
+        return () => { current = false; };
+    }, [endpoint, keyRevision]);
+    const currentKeyStatus = keyStatus?.endpoint === ai.endpoint ? keyStatus.status : undefined;
+    const keySaved = currentKeyStatus === "approved";
+    const keyNeedsApproval = currentKeyStatus === "unbound" || currentKeyStatus === "otherEndpoint";
     // The key field is only persisted when the user actually edits it, so opening
     // Settings and leaving without touching the key never clears a saved one.
     const keyTouchedRef = useRef(false);
@@ -397,7 +406,8 @@ export function SettingsModal({ isOpen, onClose, initialJson = false, onAiKeyPre
     // Rust will not attach a saved key to a plain-http request for another
     // machine, so say so here rather than let the request fail without a reason.
     // A key typed but not yet committed counts: it is about to be saved.
-    const aiKeyOverPlainHttp = (keySaved || ai.apiKey.length > 0) && isPlainHttpToRemoteHost(ai.endpoint);
+    const storedKeyExists = keyStatus?.status === "approved" || keyStatus?.status === "unbound" || keyStatus?.status === "otherEndpoint";
+    const aiKeyOverPlainHttp = (storedKeyExists || ai.apiKey.length > 0) && isPlainHttpToRemoteHost(ai.endpoint);
 
     // Connection-test state for the "Test connection" button (AI-04).
     const [aiTest, setAiTest] = useState<{ state: "idle" | "testing" | "ok" | "error"; msg?: string }>({ state: "idle" });
@@ -405,8 +415,11 @@ export function SettingsModal({ isOpen, onClose, initialJson = false, onAiKeyPre
     /** Type into a field. Nothing is persisted yet; commitAi (on blur/unmount)
      *  writes the endpoint, model, and (if edited) the key. */
     const updateAi = (patch: Partial<typeof ai>) => {
-        setAi((prev) => ({ ...prev, ...patch }));
+        const next = { ...aiRef.current, ...patch };
+        aiRef.current = next;
+        setAi(next);
         setAiTest({ state: "idle" });
+        setKeyError("");
         if (patch.apiKey !== undefined) keyTouchedRef.current = true;
     };
 
@@ -414,26 +427,56 @@ export function SettingsModal({ isOpen, onClose, initialJson = false, onAiKeyPre
     const aiRef = useRef(ai);
     aiRef.current = ai;
 
-    /** Commit the draft. An invalid endpoint is left unsaved so it can be fixed.
-     *  The key is written only if the user edited it (empty clears the stored key),
-     *  so an untouched field never disturbs a saved key. */
+    const writeKey = useCallback((action: () => Promise<void>, writtenKey?: string) => {
+        setKeyBusy(true);
+        setKeyError("");
+        const previous = keyWriteRef.current;
+        const write = (async () => {
+            if (previous) await previous;
+            try {
+                await action();
+                if (writtenKey !== undefined && aiRef.current.apiKey === writtenKey && !keyTouchedRef.current) {
+                    aiRef.current = { ...aiRef.current, apiKey: "" };
+                    setAi((draft) => draft.apiKey === writtenKey ? { ...draft, apiKey: "" } : draft);
+                }
+                onAiKeyChange?.();
+                setKeyRevision((n) => n + 1);
+                return true;
+            } catch (err) {
+                const message = typeof err === "string" ? err : err instanceof Error ? err.message : "Could not save the AI API key.";
+                if (writtenKey && aiRef.current.apiKey === writtenKey) keyTouchedRef.current = true;
+                setKeyError(message);
+                onAiKeyError?.(message);
+                return false;
+            }
+        })();
+        keyWriteRef.current = write;
+        void write.then(() => {
+            if (keyWriteRef.current !== write) return;
+            keyWriteRef.current = null;
+            setKeyBusy(false);
+        });
+        return write;
+    }, [onAiKeyChange, onAiKeyError]);
+
+    /** Commit a valid address and any new credential. Clearing a saved credential
+     * uses the separate Clear saved key action. */
     const commitAi = useCallback(() => {
         const draft = aiRef.current;
         if (draft.endpoint !== endpoint && (!draft.endpoint || isValidEndpoint(draft.endpoint))) {
             setEndpoint(draft.endpoint);
         }
         if (draft.model !== model) setModel(draft.model);
-        if (keyTouchedRef.current) {
+        if (keyTouchedRef.current && draft.apiKey) {
+            if (!isValidEndpoint(draft.endpoint)) {
+                setKeyError("Enter a valid service address to save this key.");
+                return Promise.resolve(false);
+            }
             keyTouchedRef.current = false;
-            // Write (empty clears), THEN read presence back, so the "a key is saved"
-            // state here and in the parent reflects the write that just landed
-            // rather than racing it. The keychain, not the file.
-            void setAIKey(draft.apiKey).then(aiKeyPresent).then((present) => {
-                setKeySaved(present);
-                onAiKeyPresenceChange?.(present);
-            });
+            return writeKey(() => setAIKey(draft.apiKey, draft.endpoint), draft.apiKey);
         }
-    }, [endpoint, model, setEndpoint, setModel, onAiKeyPresenceChange]);
+        return keyWriteRef.current ?? Promise.resolve(true);
+    }, [endpoint, model, setEndpoint, setModel, writeKey]);
 
     // Derived, not stored: the provider pill is whichever preset the current
     // endpoint equals, so hand-edited endpoints simply select nothing.
@@ -450,10 +493,15 @@ export function SettingsModal({ isOpen, onClose, initialJson = false, onAiKeyPre
         // Persist a freshly typed endpoint/model/key first: the request reads the
         // key from the keychain (Rust side), so an uncommitted one would be tested
         // against the previously saved value.
-        commitAi();
+        const { endpoint: testedEndpoint, model: testedModel } = aiRef.current;
         setAiTest({ state: "testing" });
         try {
-            await runAIAction("continue", "Reply with: OK", { endpoint: ai.endpoint, model: ai.model });
+            if (!await commitAi()) {
+                setAiTest({ state: "idle" });
+                return;
+            }
+            if (aiRef.current.endpoint !== testedEndpoint || aiRef.current.model !== testedModel) return;
+            await runAIAction("continue", "Reply with: OK", { endpoint: testedEndpoint, model: testedModel });
             setAiTest({ state: "ok" });
         } catch (e) {
             setAiTest({ state: "error", msg: (e as Error).message });
@@ -963,7 +1011,7 @@ export function SettingsModal({ isOpen, onClose, initialJson = false, onAiKeyPre
                                         )}
                                         {aiKeyOverPlainHttp && (
                                             <span role="status" className="block mt-1 text-[11px] text-[var(--danger-text)]">
-                                                Plain http to another machine: your saved API key will not be sent there. Use https://, or clear the key if this server does not need one.
+                                                A saved API key requires HTTPS for this address. Keyless requests can use HTTP.
                                             </span>
                                         )}
                                     </label>
@@ -982,12 +1030,12 @@ export function SettingsModal({ isOpen, onClose, initialJson = false, onAiKeyPre
                                         <span className="flex items-center justify-between">
                                             <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider">API key</span>
                                             <span className={`text-[11px] ${keySaved ? "text-[var(--status-saved)]" : "text-[var(--text-secondary)]"}`}>
-                                                {keySaved ? "A key is saved" : "No key saved"}
+                                                {keySaved ? "A key is saved for this address" : keyNeedsApproval ? "Saved key disconnected" : currentKeyStatus === "unavailable" ? "Keychain unavailable" : currentKeyStatus === "missing" ? "No key saved" : "Checking keychain…"}
                                             </span>
                                         </span>
                                         {/* Write-only: the stored key is unreadable from the webview, so the
                                             field starts empty. When one is saved it shows a masked placeholder;
-                                            typing replaces it, and leaving it blank clears it. */}
+                                            typing a new key replaces it. */}
                                         <input
                                             type="password"
                                             value={ai.apiKey}
@@ -1002,11 +1050,29 @@ export function SettingsModal({ isOpen, onClose, initialJson = false, onAiKeyPre
                                             <span className="block mt-1 text-[11px] text-[var(--text-secondary)]">{activeProvider.keyHint}</span>
                                         )}
                                     </label>
+                                    {keyNeedsApproval && (
+                                        <p className="text-xs text-[var(--text-secondary)]">Check the full service address above before connecting the saved key.</p>
+                                    )}
+                                    {(keySaved || keyNeedsApproval) && (
+                                        <div className="flex flex-wrap gap-3 text-xs text-[var(--text-secondary)]">
+                                            {keyNeedsApproval && (
+                                                <button type="button" disabled={!aiConfigured || keyBusy || isPlainHttpToRemoteHost(ai.endpoint)}
+                                                    className="underline disabled:opacity-50" onClick={() => void writeKey(() => approveAIKey(ai.endpoint))}>
+                                                    Use previous key here
+                                                </button>
+                                            )}
+                                            <button type="button" disabled={keyBusy} className="underline disabled:opacity-50"
+                                                onClick={() => void writeKey(() => setAIKey("", ai.endpoint))}>
+                                                Clear saved key
+                                            </button>
+                                        </div>
+                                    )}
+                                    {keyError && <p role="alert" className="text-xs text-[var(--danger-text)]">{keyError}</p>}
                                     <div className="flex items-center gap-3">
                                         <button
                                             type="button"
                                             onClick={testAIConnection}
-                                            disabled={!aiConfigured || aiTest.state === "testing"}
+                                            disabled={!aiConfigured || keyBusy || aiTest.state === "testing"}
                                             className="px-3 py-1.5 text-sm rounded-[var(--radius-md)] border border-[var(--border)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors"
                                         >
                                             {aiTest.state === "testing" ? "Testing…" : "Test connection"}

@@ -2,6 +2,9 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 import { createRef } from "react";
 import { PreviewFindBar } from "./PreviewFindBar";
+import { evaluateRegex, type RegexRequest } from "../utils/regexOperation";
+
+vi.mock("../utils/regexSearch", () => ({ runRegex: async (request: RegexRequest) => evaluateRegex(request) }));
 
 afterEach(cleanup);
 
@@ -56,13 +59,13 @@ describe("PreviewFindBar options", () => {
         expect(label()).toContain("1 of 1");
     });
 
-    it("treats the query as a pattern when Regex is pressed", () => {
+    it("treats the query as a pattern when Regex is pressed", async () => {
         setup("<p>a1 b22 <strong>c3</strong></p>");
         type("\\d+");
         expect(label()).toContain("No results");
 
         fireEvent.click(screen.getByRole("button", { name: "Regex" }));
-        act(() => { vi.advanceTimersByTime(200); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(200); });
         // One hit per run of digits, including the one inside <strong> and the
         // one that ends its text node (the matchLength end-of-text case).
         expect(label()).toContain("1 of 3");

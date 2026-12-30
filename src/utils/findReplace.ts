@@ -235,6 +235,32 @@ export function replaceNext(
     caseSensitive: boolean,
     regex: boolean
 ): ReplaceResult | null {
+    if (regex) {
+        if (!query) return null;
+        try {
+            const re = userRegex(query, caseSensitive);
+            let first: RegExpExecArray | null = null;
+            let match: RegExpExecArray | null;
+            while ((match = re.exec(content)) !== null) {
+                if (match[0].length === 0) {
+                    re.lastIndex++;
+                    continue;
+                }
+                first ??= match;
+                if (match.index >= from) break;
+            }
+            const target = match ?? first;
+            if (!target) return null;
+            const actual = expandReplacement(target, replacement);
+            const start = target.index;
+            return {
+                content: content.slice(0, start) + actual + content.slice(start + target[0].length),
+                cursor: start + actual.length,
+            };
+        } catch {
+            return null;
+        }
+    }
     const starts = findSpans(content, query, caseSensitive, regex).map(([s]) => s);
     if (starts.length === 0) return null;
     const target = starts.find((s) => s >= from) ?? starts[0];
@@ -258,30 +284,32 @@ export function replaceAllMatches(
     caseSensitive: boolean,
     regex: boolean
 ): ReplaceResult | null {
-    const matches = findAll(content, query, caseSensitive, regex);
-    if (matches.length === 0) return null;
-
-    let updated: string;
     if (regex) {
+        if (!query) return null;
         try {
-            updated = content.replace(userRegex(query, caseSensitive), replacement);
+            const re = userRegex(query, caseSensitive);
+            const first = re.exec(content);
+            if (!first) return null;
+            const updated = content.replace(re, replacement);
+            return { content: updated, cursor: Math.min(first.index + replacement.length, updated.length) };
         } catch {
             return null;
         }
-    } else {
-        // One pass, each match's own length: under Unicode case folding a match
-        // need not be as long as the query.
-        const parts: string[] = [];
-        let cursor = 0;
-        for (const start of matches) {
-            const len = matchLength(content, start, query, caseSensitive, false);
-            if (len === 0 || start < cursor) continue;
-            parts.push(content.slice(cursor, start), replacement);
-            cursor = start + len;
-        }
-        parts.push(content.slice(cursor));
-        updated = parts.join("");
     }
+    const matches = findAll(content, query, caseSensitive, regex);
+    if (matches.length === 0) return null;
+
+    // In plain mode, keep each match's own length for Unicode case folding.
+    const parts: string[] = [];
+    let cursor = 0;
+    for (const start of matches) {
+        const len = matchLength(content, start, query, caseSensitive, false);
+        if (len === 0 || start < cursor) continue;
+        parts.push(content.slice(cursor, start), replacement);
+        cursor = start + len;
+    }
+    parts.push(content.slice(cursor));
+    const updated = parts.join("");
 
     return { content: updated, cursor: Math.min(matches[0] + replacement.length, updated.length) };
 }

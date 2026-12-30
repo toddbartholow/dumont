@@ -115,7 +115,7 @@ export const setSkippedUpdateVersion = (v: string): void => safeSet(KEY_SKIPPED_
 const KEY_AI_API_KEY = "dumont:aiApiKey";
 
 // The AI API key lives ONLY in the OS keychain (SECURITY-01), reached through the
-// set_ai_key / ai_key_present Tauri commands. The value is never pulled back into
+// set_ai_key / ai_key_status Tauri commands. The value is never pulled back into
 // the webview: Rust reads it itself when it makes an AI request, so an XSS in the
 // preview has nothing to steal. That is why there is no getAIKey() any more, and
 // why nothing here caches the key in a module variable or in localStorage.
@@ -135,7 +135,7 @@ export async function initAIKey(): Promise<void> {
     if (!legacy) return;
     try {
         const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("set_ai_key", { key: legacy });
+        await invoke("import_legacy_ai_key", { key: legacy });
         localStorage.removeItem(KEY_AI_API_KEY);
     } catch {
         // Keychain unavailable right now, so leave the localStorage copy: a later
@@ -148,30 +148,25 @@ export async function initAIKey(): Promise<void> {
  * only through Rust; the value is never mirrored into the webview or localStorage.
  * Any stale legacy plaintext copy is removed on the way through.
  */
-export const setAIKey = async (key: string): Promise<void> => {
-    try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("set_ai_key", { key });
-    } catch {
-        // Keychain unavailable, and by design nothing else stores the key.
-    }
-    // Never leave a plaintext copy behind, whether we just wrote or cleared. The
-    // promise resolves only after the write is attempted, so a caller can re-read
-    // aiKeyPresent() afterward and see the result of this write, not the state
-    // before it.
+export const setAIKey = async (key: string, endpoint: string): Promise<void> => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("set_ai_key", { key, endpoint });
     try { localStorage.removeItem(KEY_AI_API_KEY); } catch {/* ignore */}
 };
 
-/**
- * Whether a key is saved, WITHOUT revealing it. The AI surfaces only need to know
- * one exists (to prompt the user when it does not); the value stays in the
- * keychain. Returns false on any error so the UI degrades safely.
- */
-export async function aiKeyPresent(): Promise<boolean> {
+export async function approveAIKey(endpoint: string): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("approve_ai_key", { endpoint });
+}
+
+export type AIKeyStatus = "missing" | "approved" | "unbound" | "otherEndpoint" | "unavailable";
+
+/** Only the key's status crosses IPC. */
+export async function aiKeyStatus(endpoint: string): Promise<AIKeyStatus> {
     try {
         const { invoke } = await import("@tauri-apps/api/core");
-        return await invoke<boolean>("ai_key_present");
+        return await invoke<AIKeyStatus>("ai_key_status", { endpoint });
     } catch {
-        return false;
+        return "unavailable";
     }
 }

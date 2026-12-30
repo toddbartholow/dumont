@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
     getRecentFiles, addRecentFile, removeRecentFile, clearRecentFiles,
     getSplitRatio, setSplitRatio,
-    setAIKey, aiKeyPresent, initAIKey,
+    setAIKey, aiKeyStatus, approveAIKey, initAIKey,
     getSession, setSession,
 } from "./persistence";
 
@@ -54,45 +54,43 @@ describe("split ratio", () => {
 });
 
 describe("the AI key", () => {
-    // The key is keychain-backed and WRITE-ONLY from the webview (SECURITY-01):
-    // Rust reads it directly, so there is no getAIKey() and nothing here ever
-    // returns the value. setAIKey writes through the keychain; aiKeyPresent() only
-    // reports whether one is saved.
+    const endpoint = "https://example.com/v1/chat/completions";
 
     it("writes the key through set_ai_key and never stores it in localStorage", async () => {
         mockInvoke.mockResolvedValue(undefined);
-        setAIKey("secret");
-        await vi.waitFor(() =>
-            expect(mockInvoke).toHaveBeenCalledWith("set_ai_key", { key: "secret" }),
-        );
+        await setAIKey("secret", endpoint);
+        expect(mockInvoke).toHaveBeenCalledWith("set_ai_key", { key: "secret", endpoint });
         // No plaintext copy is left behind anywhere in localStorage.
         expect(localStorage.getItem("dumont:aiApiKey")).toBeNull();
     });
 
     it("clears the stored key when given an empty string", async () => {
         mockInvoke.mockResolvedValue(undefined);
-        setAIKey("");
-        await vi.waitFor(() =>
-            expect(mockInvoke).toHaveBeenCalledWith("set_ai_key", { key: "" }),
-        );
+        await setAIKey("", endpoint);
+        expect(mockInvoke).toHaveBeenCalledWith("set_ai_key", { key: "", endpoint });
     });
 
-    it("reports whether a key is saved via ai_key_present, without revealing it", async () => {
-        mockInvoke.mockResolvedValue(true);
-        await expect(aiKeyPresent()).resolves.toBe(true);
-        expect(mockInvoke).toHaveBeenCalledWith("ai_key_present");
+    it("reports whether the key is approved for the requested endpoint", async () => {
+        mockInvoke.mockResolvedValue("otherEndpoint");
+        await expect(aiKeyStatus(endpoint)).resolves.toBe("otherEndpoint");
+        expect(mockInvoke).toHaveBeenCalledWith("ai_key_status", { endpoint });
+    });
+
+    it("reconnects the previous key without reading its value", async () => {
+        await approveAIKey(endpoint);
+        expect(mockInvoke).toHaveBeenCalledWith("approve_ai_key", { endpoint });
     });
 
     it("reports absence safely when the keychain check throws, so the UI degrades", async () => {
         mockInvoke.mockRejectedValue("no keychain");
-        await expect(aiKeyPresent()).resolves.toBe(false);
+        await expect(aiKeyStatus(endpoint)).resolves.toBe("unavailable");
     });
 
     it("migrates a legacy plaintext key into the keychain, then deletes it", async () => {
         localStorage.setItem("dumont:aiApiKey", JSON.stringify("legacy-key"));
         mockInvoke.mockResolvedValue(undefined);
         await initAIKey();
-        expect(mockInvoke).toHaveBeenCalledWith("set_ai_key", { key: "legacy-key" });
+        expect(mockInvoke).toHaveBeenCalledWith("import_legacy_ai_key", { key: "legacy-key" });
         expect(localStorage.getItem("dumont:aiApiKey")).toBeNull();
     });
 

@@ -41,11 +41,12 @@ import { recordSnapshot } from "./history";
 export async function saveDocument(
     path: string,
     content: string,
-    { awaitSnapshot = false, expectedMtime }: { awaitSnapshot?: boolean; expectedMtime?: number } = {}
+    { awaitSnapshot = false, expectedMtime, createOnly = false }:
+        { awaitSnapshot?: boolean; expectedMtime?: number; createOnly?: boolean } = {}
 ): Promise<number> {
     // Zero means "never knew it" (see knownMtime), which is no basis for refusing a save.
     const args = expectedMtime ? { path, content, expectedMtime } : { path, content };
-    const mtime = await invoke<number>("save_file", args);
+    const mtime = await invoke<number>(createOnly ? "save_file_copy" : "save_file", args);
     const snapshot = recordSnapshot(path, content);
     if (awaitSnapshot) await snapshot;
     return mtime;

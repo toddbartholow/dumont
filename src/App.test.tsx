@@ -54,10 +54,12 @@ const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
                 modified: mtimes.get(path) ?? 1,
             };
         }
+        case "save_file_copy":
         case "save_file":
             // A test can hold every write open here, to act while it is in flight.
             if (saveGate) await saveGate;
             if (failSaves.has(path)) throw failSaves.get(path);
+            if (cmd === "save_file_copy" && disk.has(path)) throw "A file already has that name.";
             // As save_file does: refuse when the file is not at the mtime the caller last saw.
             // Rejected with the bare message, which is how a CommandError crosses the bridge.
             if (args?.expectedMtime !== undefined && disk.has(path) && args.expectedMtime !== (mtimes.get(path) ?? 1)) {
@@ -71,8 +73,8 @@ const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
             return { modified: mtimes.get(path) ?? 1, size: 0 };
         case "read_themes":
             return [];
-        case "ai_key_present":
-            return false;
+        case "ai_key_status":
+            return "missing";
         // The file explorer reads this when it opens, and a null crashes it.
         case "list_directory_files":
             return [];
@@ -635,7 +637,7 @@ describe("App external conflict", () => {
         expect(disk.get("/notes/a.md")).toBe(THEIRS);
         // Pressed again, it takes the user to the choice rather than writing.
         await press({ key: "s", ctrlKey: true });
-        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reload from disk" })));
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Save a copy…" })));
         expect(disk.get("/notes/a.md")).toBe(THEIRS);
     });
 
@@ -853,7 +855,7 @@ describe("App saving on the way out", () => {
         // The edits are still there to keep.
         expect(document.querySelector(".cm-content")!.textContent).toMatch(/\*\*/);
         // And the keyboard is on the choice it has to make.
-        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reload from disk" })));
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Save a copy…" })));
     });
 
     it("saves the other tabs, stops at the one that changed, and remembers what it saved", async () => {
@@ -931,6 +933,47 @@ describe("App saving on the way out", () => {
         await waitFor(() => expect(win.destroy).toHaveBeenCalled());
         expect(disk.get("/notes/a.md")).toMatch(/\*\*/);
     });
+
+    it("keeps the window open for edits made during Save All", async () => {
+        boot();
+        await openViaDialog("/notes/a.md", "# A\n");
+        await makeDirty();
+        await openViaDialog("/notes/b.md", "# B\n");
+        const bold = await screen.findByRole("button", { name: /bold/i });
+        fireEvent.click(bold);
+        const release = holdSaves();
+
+        await requestWindowClose();
+        await answer(/^Save all$/);
+        await waitFor(() => expect(invoke).toHaveBeenCalledWith("save_file", expect.objectContaining({ path: "/notes/a.md" })));
+        // A is already being written. New text in A must keep the window open.
+        fireEvent.mouseDown(screen.getByRole("tab", { name: /a\.md/ }), { button: 0 });
+        await waitFor(() => expect(screen.getByRole("tab", { name: /a\.md/ })).toHaveAttribute("aria-selected", "true"));
+        fireEvent.click(await screen.findByRole("button", { name: /italic/i }));
+        await release();
+
+        expect(await screen.findByRole("alertdialog")).toBeTruthy();
+        expect(win.destroy).not.toHaveBeenCalled();
+    });
+
+    it("saves a conflicted draft under a new name and rejects an existing name", async () => {
+        boot();
+        await openViaDialog("/notes/a.md", "# A\n");
+        await makeDirty();
+        changeOnDisk("/notes/a.md", THEIRS);
+        await act(async () => window.dispatchEvent(new Event("focus")));
+        const copy = await screen.findByRole("button", { name: "Save a copy…" });
+        nextSavePath = "/notes/a.md";
+        await act(async () => { fireEvent.click(copy); });
+        expect(disk.get("/notes/a.md")).toBe(THEIRS);
+        expect(screen.getByRole("button", { name: "Save a copy…" })).toBeTruthy();
+
+        nextSavePath = "/notes/copy.md";
+        await act(async () => { fireEvent.click(copy); });
+        expect(disk.get("/notes/a.md")).toBe(THEIRS);
+        expect(disk.get("/notes/copy.md")).toMatch(/\*\*/);
+        expect(screen.getByRole("tab", { name: /copy\.md/ })).toBeTruthy();
+    });
 });
 
 /**
@@ -963,6 +1006,46 @@ describe("App session restore", () => {
 
         await waitFor(() => expect(tabNames()).toEqual(["a.md", "b.md"]));
         expect(activeTabName()).toBe("a.md");
+    });
+
+    it("keeps unreachable paths in the session even if all reads fail", async () => {
+        seedSession("/notes/offline.md");
+        disk.delete("/notes/offline.md");
+        boot();
+
+        await screen.findByText(/Could not reopen 1 file/);
+        expect(JSON.parse(localStorage.getItem("dumont:session")!).tabs).toEqual([{ path: "/notes/offline.md" }]);
+    });
+
+    it("restores both a conflicted saved draft and an untitled draft", async () => {
+        seedSession("/notes/a.md");
+        disk.set("/notes/a.md", "external revision");
+        localStorage.setItem("dumont:drafts", JSON.stringify([
+            { filePath: "/notes/a.md", fileName: "a.md", content: "unsaved revision", originalContent: "old revision" },
+            { filePath: null, fileName: "Untitled-1.md", content: "unsaved new file", originalContent: "" },
+        ]));
+        boot();
+
+        await waitFor(() => expect(tabNames()).toEqual(["a.md", "Untitled-1.md"]));
+        expect(await screen.findByRole("button", { name: "Save a copy…" })).toBeTruthy();
+        expect(document.querySelector(".cm-content")?.textContent).toBe("unsaved revision");
+        fireEvent.mouseDown(screen.getByRole("tab", { name: /Untitled-1/ }), { button: 0 });
+        await waitFor(() => expect(document.querySelector(".cm-content")?.textContent).toBe("unsaved new file"));
+        expect(disk.get("/notes/a.md")).toBe("external revision");
+    });
+
+    it("backs up the live untitled buffer and recovers it on the next launch", async () => {
+        const previous = boot();
+        await press({ key: "n", ctrlKey: true });
+        fireEvent.click(await screen.findByRole("button", { name: /bold/i }));
+        await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+        expect(JSON.parse(localStorage.getItem("dumont:drafts")!)[0].content).toContain("**");
+
+        previous.unmount();
+        resetBootForTests();
+        boot();
+        await waitFor(() => expect(tabNames()).toEqual(["Untitled-1.md"]));
+        expect(document.querySelector(".cm-content")?.textContent).toContain("**");
     });
 
     it("keeps a new note started while the session was restoring, and leaves it in front", async () => {

@@ -446,7 +446,11 @@ describe("externalChangeDecision", () => {
 
   it("does nothing when the file has not moved", () => {
     expect(externalChangeDecision(t("x", "x", 100), 100)).toEqual({ action: "none" });
-    expect(externalChangeDecision(t("x", "x", 100), 50)).toEqual({ action: "none" });
+  });
+
+  it("detects a replacement with an older timestamp", () => {
+    expect(externalChangeDecision(t("x", "x", 100), 50)).toEqual({ action: "reload" });
+    expect(externalChangeDecision(t("draft", "x", 100), 50)).toEqual({ action: "warn" });
   });
 
   /** A tab we have never stat'd has knownMtime 0, and 0 is not evidence that anything changed. */

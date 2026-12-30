@@ -6,37 +6,41 @@ interface ConflictBarProps {
     onReload: () => void;
     /** Write the buffer over what is on disk. */
     onKeepMine: () => void;
-    /** Bumped to move keyboard focus to the bar (Ctrl+S on a conflicted document). */
-    focusSignal: number;
+    /** Save the buffer under a new name while keeping the original file. */
+    onSaveCopy: () => void;
+    focusRequested: boolean;
+    onFocusHandled: () => void;
 }
 
 /**
  * Shown above the editor while the open file has changed on disk AND the buffer has edits
- * of its own. Autosave is parked for the document until one of these two is chosen: neither
- * version is obviously the one to keep, so the app does not pick for the user. EXT-03.
+ * of its own. Autosave stays paused until the conflict is resolved.
  */
-export function ConflictBar({ fileName, onReload, onKeepMine, focusSignal }: ConflictBarProps) {
+export function ConflictBar({ fileName, onReload, onKeepMine, onSaveCopy, focusRequested, onFocusHandled }: ConflictBarProps) {
     const firstRef = useRef<HTMLButtonElement>(null);
-    // Only a CHANGE moves focus. The counter outlives the bar, and a bar that appears on its
-    // own (a refused autosave) must not pull the caret out of the editor mid-sentence.
-    const seenSignal = useRef(focusSignal);
     useEffect(() => {
-        if (focusSignal === seenSignal.current) return;
-        seenSignal.current = focusSignal;
+        if (!focusRequested) return;
         firstRef.current?.focus();
-    }, [focusSignal]);
+        onFocusHandled();
+    }, [focusRequested, onFocusHandled]);
 
     return (
         <div
             role="alert"
-            className="flex items-center gap-2 px-3 h-9 shrink-0 bg-[var(--bg-secondary)] border-b border-[var(--focus-ring)] text-xs no-select"
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 min-h-9 px-3 py-1 shrink-0 bg-[var(--bg-secondary)] border-b border-[var(--focus-ring)] text-xs no-select"
         >
             <span className="w-1.5 h-1.5 rounded-full bg-[var(--danger)]"></span>
             <span className="text-[var(--text-primary)] font-medium truncate">"{fileName}" changed on disk.</span>
             <span className="text-[var(--text-secondary)] hidden sm:inline">Autosave is paused until you choose:</span>
-            <div className="ml-auto flex items-center gap-1.5">
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
                 <button
                     ref={firstRef}
+                    onClick={onSaveCopy}
+                    className="px-2.5 py-1 rounded-[var(--radius-sm)] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                    Save a copy…
+                </button>
+                <button
                     onClick={onReload}
                     className="px-2.5 py-1 rounded-[var(--radius-sm)] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
                 >

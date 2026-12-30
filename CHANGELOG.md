@@ -11,6 +11,21 @@ divider is the upstream project's changelog, retained for provenance.
 
 ## [Unreleased]
 
+- **Unsaved drafts recover after an unexpected exit.** Dumont keeps a local
+  recovery copy of dirty tabs and remembers files it could not reopen,
+  including notes on an unavailable drive.
+- **Keep both versions of a conflicted file.** Use **Save a copy…** to write
+  your draft to a new filename. Failed reloads leave the last known disk
+  revision intact, and closing after a save checks for edits made during the
+  write.
+- **Reader tasks update the source** in numbered lists, quotes, and callouts.
+  In Split view, ticking a task preserves recent edits.
+- **Regex Find and Replace stays responsive.** Matching and replacement run in
+  a worker with a time limit.
+- **API keys are tied to their service address.** Check the address in
+  Settings → AI and choose **Use previous key here** to reconnect an existing
+  key after upgrading.
+
 ## [1.1.14] - 2026-12-15
 
 ### Changed

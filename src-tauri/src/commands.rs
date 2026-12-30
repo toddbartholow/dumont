@@ -298,6 +298,20 @@ pub async fn save_file(
     content: String,
     expected_mtime: Option<u64>,
 ) -> Result<u64, CommandError> {
+    save_document(path, content, expected_mtime, false).await
+}
+
+#[tauri::command]
+pub async fn save_file_copy(path: String, content: String) -> Result<u64, CommandError> {
+    save_document(path, content, None, true).await
+}
+
+async fn save_document(
+    path: String,
+    content: String,
+    expected_mtime: Option<u64>,
+    create_only: bool,
+) -> Result<u64, CommandError> {
     // Mirror the read-side limit. Refusing to write a >50 MB markdown file
     // protects the user from accidentally truncating something pasted from
     // another tool, and matches what `read_file` would refuse to load back.
@@ -316,9 +330,11 @@ pub async fn save_file(
         match expected_mtime {
             Some(expected) => match tokio::fs::metadata(&target).await {
                 Ok(m) if mtime_ms(&m) != expected => Err(CommandError::Conflict(path.clone())),
-                _ => write_document(&path, &target, content).await,
+                Ok(_) => write_document(&path, &target, content, false).await,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(CommandError::Conflict(path.clone())),
+                Err(e) => Err(CommandError::ReadError(e.to_string())),
             },
-            None => write_document(&path, &target, content).await,
+            None => write_document(&path, &target, content, create_only).await,
         }
     };
     release_save_lock(&key, lock);
@@ -327,7 +343,7 @@ pub async fn save_file(
 
 /// The body of `save_file`, run while holding the document's save lock. `path` is
 /// what the frontend asked for; `target` is where the bytes go (see `save_target`).
-async fn write_document(path: &str, target: &Path, content: String) -> Result<u64, CommandError> {
+async fn write_document(path: &str, target: &Path, content: String, create_only: bool) -> Result<u64, CommandError> {
     // Preserve the on-disk file's line ending. The editor hands us `\n`-only
     // content; if the existing file uses CRLF we write CRLF back, so opening and
     // saving a Windows file doesn't rewrite every line and produce a noisy diff.
@@ -337,7 +353,7 @@ async fn write_document(path: &str, target: &Path, content: String) -> Result<u6
     // A UTF-8 BOM is restored the same way: `read_file` strips it, and a file
     // that had one keeps it, so a tool that relies on it still reads the file
     // as UTF-8. A new file gets none. ENC-01.
-    let file_exists = target.exists();
+    let file_exists = !create_only && target.exists();
     let content = if file_exists {
         let format = detect_file_format(path).await;
         let content = apply_eol(&content, format.eol);
@@ -406,10 +422,31 @@ async fn write_document(path: &str, target: &Path, content: String) -> Result<u6
         }
     }
 
-    if let Err(e) = tokio::fs::rename(&tmp, target).await {
+    let publish = if create_only {
+        let target = target.to_owned();
+        let staged = tmp.clone();
+        // The picker may return an existing path, or another process may create it
+        // while the copy is being written. Publish only if the name is still free.
+        tokio::task::spawn_blocking(move || {
+            tempfile::TempPath::try_from_path(staged)?
+                .persist_noclobber(target)
+                .map_err(|e| e.error)
+        })
+        .await
+        .map_err(std::io::Error::other)
+        .and_then(|result| result)
+    } else {
+        tokio::fs::rename(&tmp, target).await
+    };
+    if let Err(e) = publish {
         // Don't leave the temp file behind on failure.
         let _ = tokio::fs::remove_file(&tmp).await;
-        return Err(CommandError::WriteError(e.to_string()));
+        let message = if create_only && e.kind() == std::io::ErrorKind::AlreadyExists {
+            "A file already has that name. Choose a new name for the copy.".to_string()
+        } else {
+            e.to_string()
+        };
+        return Err(CommandError::WriteError(message));
     }
 
     let metadata = tokio::fs::metadata(&path)
@@ -1206,24 +1243,36 @@ async fn read_image_file_inner(base_dir: &str, rel_path: &str) -> Result<Vec<u8>
 // in Rust, and sets the `Authorization` header itself; nothing hands the key back
 // to JS. An earlier `get_ai_key` command returned it over IPC, so any webview XSS
 // could read it with `invoke('get_ai_key')`, and that command is now gone.
-// `ai_key_present` lets the Settings UI show that a key is saved without ever
-// receiving the value.
+// `ai_key_status` reports whether a credential is approved for the configured address.
 //
 // The service name is the app's own, so nothing else reads or overwrites the key.
 const AI_KEY_SERVICE: &str = "dumont";
 const AI_KEY_ACCOUNT: &str = "ai-api-key";
+const BOUND_AI_KEY_ACCOUNT: &str = "ai-api-key-v2";
+static AI_KEY_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Read the stored AI key from the OS keychain, for Rust-side use only.
-///
-/// `Ok(None)` means "no key": either no keychain entry at all
-/// (`keychain::Error::NoEntry`) or an entry holding an empty string. `Ok(Some(k))`
-/// is a real key. `Err(..)` is a genuine keychain failure and nothing else.
-///
-/// This is deliberately NOT a Tauri command: the key must never travel to the
-/// webview. `ai::ai_request` calls it (off-thread, see below) and sets the
-/// `Authorization` header itself.
-pub fn read_ai_key() -> Result<Option<String>, String> {
-    read_key_entry(AI_KEY_SERVICE, AI_KEY_ACCOUNT)
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BoundAiKey {
+    endpoint: String,
+    key: String,
+}
+
+impl BoundAiKey {
+    fn matches(&self, endpoint: &reqwest::Url) -> bool {
+        self.endpoint == endpoint.as_str()
+    }
+}
+
+fn read_bound_ai_key() -> Result<Option<BoundAiKey>, String> {
+    read_key_entry(AI_KEY_SERVICE, BOUND_AI_KEY_ACCOUNT)?
+        .map(|record| serde_json::from_str(&record).map_err(|_| "Could not read the saved AI credential.".into()))
+        .transpose()
+}
+
+/// Only the Rust transport can read a key. A different destination, including
+/// a different path or query, gets no credential.
+pub fn read_ai_key(endpoint: &reqwest::Url) -> Result<Option<String>, String> {
+    Ok(read_bound_ai_key()?.filter(|bound| bound.matches(endpoint)).map(|bound| bound.key))
 }
 
 /// The keychain read, parameterized by service and account. `read_ai_key` calls
@@ -1260,32 +1309,78 @@ fn key_from_password(password: String) -> Option<String> {
 // code signature, and these builds are unsigned, so the OS puts up "dumont wants to use
 // your confidential information" and `SecKeychainFindGenericPassword` blocks until the
 // user answers it. On Linux the Secret Service may need to unlock gnome-keyring first.
-// The Settings UI calls `ai_key_present` on mount, and `ai_request` reads the key on
+// The Settings UI calls `ai_key_status` on mount, and `ai_request` reads the key on
 // every send, so running either inline would park the main thread behind that modal.
 // On the threadpool (or, for `ai_request`, via `spawn_blocking`), the prompt is just a
 // prompt.
 
-/// Does a non-empty AI key exist in the keychain? Returns only the boolean, never
-/// the value, so the Settings UI can show "a key is saved" without the key ever
-/// entering the webview.
-#[tauri::command(async)]
-pub fn ai_key_present() -> Result<bool, String> {
-    Ok(read_ai_key()?.is_some())
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AiKeyStatus {
+    Missing,
+    Approved,
+    Unbound,
+    OtherEndpoint,
 }
 
 #[tauri::command(async)]
-pub fn set_ai_key(key: String) -> Result<(), String> {
-    let entry = crate::keychain::entry(AI_KEY_SERVICE, AI_KEY_ACCOUNT)?;
-    if key.is_empty() {
-        // Empty key == "clear it". A missing entry is already the desired state.
-        match entry.delete_credential() {
-            Ok(()) => Ok(()),
-            Err(crate::keychain::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
-        }
-    } else {
-        entry.set_password(&key).map_err(|e| e.to_string())
+pub fn ai_key_status(endpoint: String) -> Result<AiKeyStatus, String> {
+    if let Some(bound) = read_bound_ai_key()? {
+        let approved = crate::ai::parse_ai_endpoint(&endpoint).is_ok_and(|url| bound.matches(&url));
+        return Ok(if approved { AiKeyStatus::Approved } else { AiKeyStatus::OtherEndpoint });
     }
+    Ok(if read_key_entry(AI_KEY_SERVICE, AI_KEY_ACCOUNT)?.is_some() {
+        AiKeyStatus::Unbound
+    } else {
+        AiKeyStatus::Missing
+    })
+}
+
+fn delete_ai_key(account: &str) -> Result<(), String> {
+    match crate::keychain::entry(AI_KEY_SERVICE, account)?.delete_credential() {
+        Ok(()) | Err(crate::keychain::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn write_bound_ai_key(endpoint: String, key: String) -> Result<(), String> {
+    let url = crate::ai::parse_ai_endpoint(&endpoint)?;
+    crate::ai::check_key_transport(&url, Some(&key))?;
+    let record = BoundAiKey { endpoint: url.into(), key };
+    let password = serde_json::to_string(&record).map_err(|e| e.to_string())?;
+    crate::keychain::entry(AI_KEY_SERVICE, BOUND_AI_KEY_ACCOUNT)?
+        .set_password(&password).map_err(|e| e.to_string())?;
+    delete_ai_key(AI_KEY_ACCOUNT)
+}
+
+#[tauri::command(async)]
+pub fn set_ai_key(key: String, endpoint: String) -> Result<(), String> {
+    let _guard = AI_KEY_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    if key.is_empty() {
+        delete_ai_key(AI_KEY_ACCOUNT)?;
+        return delete_ai_key(BOUND_AI_KEY_ACCOUNT);
+    }
+    write_bound_ai_key(endpoint, key)
+}
+
+#[tauri::command(async)]
+pub fn approve_ai_key(endpoint: String) -> Result<(), String> {
+    let _guard = AI_KEY_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let key = match read_bound_ai_key()? {
+        Some(bound) => Some(bound.key),
+        None => read_key_entry(AI_KEY_SERVICE, AI_KEY_ACCOUNT)?,
+    }.ok_or_else(|| "There is no saved API key to connect.".to_string())?;
+    write_bound_ai_key(endpoint, key)
+}
+
+#[tauri::command(async)]
+pub fn import_legacy_ai_key(key: String) -> Result<(), String> {
+    let _guard = AI_KEY_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    if read_bound_ai_key()?.is_none() && read_key_entry(AI_KEY_SERVICE, AI_KEY_ACCOUNT)?.is_none() {
+        crate::keychain::entry(AI_KEY_SERVICE, AI_KEY_ACCOUNT)?
+            .set_password(&key).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1297,6 +1392,30 @@ mod tests {
         FileFormat, EXPORT_PATH_HEADER, SAVE_LOCKS,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn a_copy_never_replaces_an_existing_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("copy.md");
+        let name = path.to_string_lossy().into_owned();
+        super::save_file_copy(name.clone(), "first draft".into()).await.unwrap();
+        assert!(super::save_file_copy(name, "second draft".into()).await.is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "first draft");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_key_is_bound_to_the_full_service_address() {
+        let parse = |address| crate::ai::parse_ai_endpoint(address).unwrap();
+        let bound = super::BoundAiKey {
+            endpoint: parse("https://example.com/v1/chat?api-version=1").into(),
+            key: "test credential".into(),
+        };
+        assert!(bound.matches(&parse("https://EXAMPLE.com:443/v1/chat?api-version=1")));
+        assert!(!bound.matches(&parse("https://example.com/v2/chat?api-version=1")));
+        assert!(!bound.matches(&parse("https://example.com/v1/chat?api-version=2")));
+        assert!(!bound.matches(&parse("https://example.net/v1/chat?api-version=1")));
+    }
 
     #[test]
     fn search_finds_matches_recursively_and_case_insensitively() {

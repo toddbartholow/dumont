@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { findAll, matchLength, replaceNext, replaceAllMatches, isValidPattern } from "../utils/findReplace";
 import { isImeComposing } from "../utils/ime";
+import { runRegex, type RegexMatch } from "../utils/regexSearch";
 
 interface FindReplaceBarProps {
     isOpen: boolean;
     initialMode?: "find" | "replace";
     content: string;
+    getCurrentContent?: () => string | undefined;
+    documentId?: number;
     selectionStart: number;
     onClose: () => void;
-    onReplace: (newContent: string, newCursor: number) => void;
-    onJumpTo: (start: number, end: number) => void;
+    onReplace: (newContent: string, newCursor: number, expectedContent?: string) => void;
+    onJumpTo: (start: number, end: number, expectedContent?: string) => void;
     /** The bar's root, so a caller closing it from outside can tell whether focus
      *  is currently inside it and therefore needs rehoming. */
     rootRef?: React.Ref<HTMLDivElement>;
@@ -25,12 +28,15 @@ interface FindReplaceBarProps {
 interface MatchResult {
     matches: number[];
     activeIdx: number;
+    regexResult?: { spans: RegexMatch[]; content: string; limited: boolean };
 }
 
 export function FindReplaceBar({
     isOpen,
     initialMode = "find",
     content,
+    getCurrentContent,
+    documentId,
     selectionStart,
     onClose,
     onReplace,
@@ -44,6 +50,15 @@ export function FindReplaceBar({
     const [caseSensitive, setCaseSensitive] = useState(false);
     const [regex, setRegex] = useState(false);
     const [match, setMatch] = useState<MatchResult>({ matches: [], activeIdx: -1 });
+    const [regexStatus, setRegexStatus] = useState("");
+    const replaceJobRef = useRef<AbortController | null>(null);
+    const currentDocumentRef = useRef({ content, documentId });
+    currentDocumentRef.current = { content, documentId };
+    const replacementCursorRef = useRef<{ content: string; cursor: number } | null>(null);
+    useEffect(() => () => {
+        replaceJobRef.current?.abort();
+        replaceJobRef.current = null;
+    }, [isOpen, documentId, query, replacement, caseSensitive, regex]);
     // Whether the next auto-jump may move the caret. A search that ran only
     // because the document changed (you are typing in the editor with the bar
     // open) must not: an edit before a match shifts its offset, the result set
@@ -116,39 +131,67 @@ export function FindReplaceBar({
         // Debounce a touch: recomputing on every keystroke is fine for plain
         // text but a pathological regex (e.g. catastrophic backtracking) over a
         // large document shouldn't run once per typed character.
-        const id = window.setTimeout(() => {
-        const last = searchedRef.current;
-        revealRef.current = !(
-            last &&
-            last.query === query &&
-            last.caseSensitive === caseSensitive &&
-            last.regex === regex &&
-            last.selectionStart === selectionStart
-        );
-        searchedRef.current = { query, caseSensitive, regex, selectionStart };
-        const m = findAll(content, query, caseSensitive, regex);
-        setMatch((prev) => {
-            let active = -1;
-            if (m.length > 0) {
-                active = m.findIndex((pos) => pos >= selectionStart);
-                if (active === -1) active = 0;
-                if (prev.activeIdx >= 0 && prev.activeIdx < m.length && prev.matches[prev.activeIdx] === m[prev.activeIdx]) {
-                    active = prev.activeIdx;
+        const controller = new AbortController();
+        const id = window.setTimeout(async () => {
+            setRegexStatus("");
+            const last = searchedRef.current;
+            revealRef.current = !(
+                last &&
+                last.query === query &&
+                last.caseSensitive === caseSensitive &&
+                last.regex === regex &&
+                last.selectionStart === selectionStart
+            );
+            searchedRef.current = { query, caseSensitive, regex, selectionStart };
+            let m: number[];
+            let regexResult: MatchResult["regexResult"];
+            if (regex && query && isValidPattern(query, true)) {
+                setRegexStatus("Searching…");
+                const result = await runRegex({ kind: "find", texts: [content], query, caseSensitive,
+                    limit: 50_000, includeEmpty: true }, controller.signal);
+                if (controller.signal.aborted) return;
+                if (result.kind === "matches") {
+                    regexResult = { spans: result.matches, content, limited: result.limited };
+                    m = result.matches.map(({ start }) => start);
+                    setRegexStatus("");
+                } else {
+                    m = [];
+                    setRegexStatus(result.kind === "timed-out" ? "Pattern took too long" : "Regex search unavailable");
                 }
+            } else {
+                m = regex ? [] : findAll(content, query, caseSensitive, false);
             }
-            // Same activeIdx + same-length + same-positions ⇒ nothing changed.
-            if (
-                prev.activeIdx === active &&
-                prev.matches.length === m.length &&
-                prev.matches.every((pos, i) => pos === m[i])
-            ) {
-                return prev;
+            const afterReplace = replacementCursorRef.current;
+            const anchor = afterReplace?.content === content ? afterReplace.cursor : selectionStart;
+            if (afterReplace?.content === content) {
+                replacementCursorRef.current = null;
+                revealRef.current = true;
             }
-            return { matches: m, activeIdx: active };
-        });
+            setMatch((prev) => {
+                let active = -1;
+                if (m.length > 0) {
+                    active = m.findIndex((pos) => pos >= anchor);
+                    if (active === -1) active = 0;
+                    if (!afterReplace && prev.activeIdx >= 0 && prev.activeIdx < m.length && prev.matches[prev.activeIdx] === m[prev.activeIdx]) {
+                        active = prev.activeIdx;
+                    }
+                }
+                // Same activeIdx + same-length + same-positions ⇒ nothing changed.
+                if (
+                    !regexResult && !prev.regexResult && prev.activeIdx === active &&
+                    prev.matches.length === m.length &&
+                    prev.matches.every((pos, i) => pos === m[i])
+                ) {
+                    return prev;
+                }
+                return { matches: m, activeIdx: active, regexResult };
+            });
         }, 100);
-        return () => window.clearTimeout(id);
-    }, [isOpen, content, query, caseSensitive, regex, selectionStart]);
+        return () => {
+            window.clearTimeout(id);
+            controller.abort();
+        };
+    }, [isOpen, documentId, content, query, caseSensitive, regex, selectionStart]);
 
     // Auto-jump to active match. Guarded on isOpen for the same reason as above: this
     // is the effect that actually moves the caret, so it is the one that must not run
@@ -158,8 +201,15 @@ export function FindReplaceBar({
         if (match.activeIdx === -1) return;
         if (!revealRef.current) return;
         const start = match.matches[match.activeIdx];
-        const len = matchLength(content, start, query, caseSensitive, regex);
-        if (len > 0) onJumpTo(start, start + len);
+        if (regex) {
+            const span = match.regexResult?.spans[match.activeIdx];
+            if (span && span.end > span.start && match.regexResult?.content === content) {
+                onJumpTo(span.start, span.end, content);
+            }
+        } else if (!match.regexResult) {
+            const len = matchLength(content, start, query, caseSensitive, false);
+            if (len > 0) onJumpTo(start, start + len);
+        }
         // We intentionally don't depend on onJumpTo to avoid loops
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isOpen, match.activeIdx, match.matches]);
@@ -186,26 +236,53 @@ export function FindReplaceBar({
     // used to splice at the first press's offsets, which by then pointed into the
     // replacement, and an edit typed just before pressing Replace did the same.
     // The active match's offset is only a hint for WHICH match to take.
+    const replaceRegex = useCallback(async (text: string, start?: number) => {
+        if (replaceJobRef.current || !query || !isValidPattern(query, true)) return;
+        const controller = new AbortController();
+        replaceJobRef.current = controller;
+        setRegexStatus("Replacing…");
+        const result = await runRegex({ kind: "replace", content: text, query, replacement, caseSensitive, start }, controller.signal);
+        if (controller.signal.aborted) return;
+        replaceJobRef.current = null;
+        if (result.kind === "replacement") {
+            setRegexStatus("");
+            if (result.result && currentDocumentRef.current.documentId === documentId &&
+                (getCurrentContent?.() ?? currentDocumentRef.current.content) === text) {
+                replacementCursorRef.current = result.result;
+                onReplace(result.result.content, result.result.cursor, text);
+            }
+        } else {
+            setRegexStatus(result.kind === "timed-out" ? "Pattern took too long" : "Regex replacement unavailable");
+        }
+    }, [query, replacement, caseSensitive, documentId, getCurrentContent, onReplace]);
+
     const replaceCurrent = useCallback(() => {
         if (match.activeIdx === -1) return;
-        const res = replaceNext(content, match.matches[match.activeIdx], query, replacement, caseSensitive, regex);
+        if (regex) {
+            const text = getCurrentContent?.() ?? content;
+            const last = replacementCursorRef.current;
+            void replaceRegex(text, last?.content === text ? last.cursor : match.matches[match.activeIdx]);
+            return;
+        }
+        const res = replaceNext(content, match.matches[match.activeIdx], query, replacement, caseSensitive, false);
         if (!res) return;
         // Re-search the new text right away and make the next match after the
         // replacement active, rather than waiting for the debounce. Starting after
         // the replacement matters when it contains the query ("cat" -> "cats"):
         // otherwise the next press would replace the same spot again.
-        const fresh = findAll(res.content, query, caseSensitive, regex);
+        const fresh = findAll(res.content, query, caseSensitive, false);
         let active = fresh.findIndex((pos) => pos >= res.cursor);
         if (active === -1 && fresh.length > 0) active = 0;
         revealRef.current = true;
         setMatch({ matches: fresh, activeIdx: active });
         onReplace(res.content, res.cursor);
-    }, [match, content, query, replacement, caseSensitive, regex, onReplace]);
+    }, [match, content, getCurrentContent, query, replacement, caseSensitive, regex, onReplace, replaceRegex]);
 
     const replaceAll = useCallback(() => {
-        const res = replaceAllMatches(content, query, replacement, caseSensitive, regex);
+        if (regex) { void replaceRegex(getCurrentContent?.() ?? content); return; }
+        const res = replaceAllMatches(content, query, replacement, caseSensitive, false);
         if (res) onReplace(res.content, res.cursor);
-    }, [content, query, replacement, caseSensitive, regex, onReplace]);
+    }, [content, getCurrentContent, query, replacement, caseSensitive, regex, onReplace, replaceRegex]);
 
     const handleKey = (e: React.KeyboardEvent) => {
         if (isImeComposing(e)) return;
@@ -227,9 +304,10 @@ export function FindReplaceBar({
     const patternInvalid = !isValidPattern(query, regex);
     const totalLabel = patternInvalid
         ? "Invalid pattern"
+        : regex && regexStatus ? regexStatus
         : match.matches.length === 0
             ? "No results"
-            : `${match.activeIdx + 1} of ${match.matches.length}`;
+            : `${match.activeIdx + 1} of ${match.matches.length}${match.regexResult?.limited ? "+" : ""}`;
 
     return (
         <div

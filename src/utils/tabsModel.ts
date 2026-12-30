@@ -326,6 +326,6 @@ export function externalChangeDecision(
   tab: Pick<TabState, "content" | "originalContent" | "knownMtime">,
   diskMtime: number
 ): ExternalChange {
-  if (!(tab.knownMtime > 0 && diskMtime > tab.knownMtime)) return { action: "none" };
+  if (!(tab.knownMtime > 0 && diskMtime !== tab.knownMtime)) return { action: "none" };
   return isTabDirty(tab) ? { action: "warn" } : { action: "reload" };
 }

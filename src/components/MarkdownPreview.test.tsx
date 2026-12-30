@@ -6,7 +6,7 @@
 // the rendered document — is what keeps clicks working in the app and links
 // working in exported HTML, regardless of prefix policy.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, cleanup, waitFor } from "@testing-library/react";
+import { render, cleanup, waitFor, fireEvent } from "@testing-library/react";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { invoke } from "@tauri-apps/api/core";
 import { extractHeadings } from "../utils/outline";
@@ -107,6 +107,15 @@ describe("extended markdown syntax", () => {
             expect(boxes.length).toBe(2);
             expect(boxes[1].checked).toBe(true);
         });
+    });
+
+    it("ticks a numbered task inside a callout without replacing newer source text", async () => {
+        const shown = "---\ntitle: Note\n---\n\n> [!NOTE]\n> 1. [ ] Check the draft\n";
+        const live = shown.replace("\n\n> [!NOTE]", "\n\nNew paragraph.\n\n> [!NOTE]");
+        const onContentChange = vi.fn();
+        const { findByRole } = renderPreview(shown, { getLiveContent: () => live, onContentChange });
+        fireEvent.click(await findByRole("checkbox"));
+        expect(onContentChange).toHaveBeenCalledWith(live.replace("[ ]", "[x]"));
     });
 
     // The npm remark-supersub plugin split text on ANY even marker count,

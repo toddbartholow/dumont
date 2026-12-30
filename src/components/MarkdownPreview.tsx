@@ -13,6 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { parseFrontmatter, updateFrontmatter, type FrontmatterValue } from "../utils/frontmatter";
 import { READER_WIDTHS, DEFAULT_READER_WIDTH } from "../utils/readerWidth";
+import { setShownTask } from "../utils/taskToggle";
 import type { Scroller } from "../utils/scrollSync";
 import { MermaidBlock } from "./MermaidBlock";
 import { ReaderMinimap } from "./ReaderMinimap";
@@ -189,6 +190,8 @@ interface MarkdownPreviewProps {
     filePath?: string | null;
     markdownBodyRef?: React.RefObject<HTMLDivElement | null>;
     onContentChange?: (newContent: string) => void;
+    getLiveContent?: () => string;
+    documentId?: number;
     onScrollFraction?: (fraction: number) => void;
     registerScroller?: (scroller: Scroller | null) => void;
     onWikilinkClick?: (target: string) => void;
@@ -584,7 +587,7 @@ function FrontmatterCard({
 const TaskLineContext = createContext<number | null>(null);
 
 /** Interactive task checkbox — local optimistic state, parent writes to source. */
-function InteractiveTaskCheckbox({ initialChecked, onToggle }: { initialChecked: boolean; onToggle: (line: number, checked: boolean) => void }) {
+function InteractiveTaskCheckbox({ initialChecked, onToggle }: { initialChecked: boolean; onToggle: (line: number, checked: boolean) => boolean }) {
     const line = useContext(TaskLineContext);
     const [checked, setChecked] = useState(initialChecked);
     useEffect(() => setChecked(initialChecked), [initialChecked]);
@@ -598,8 +601,7 @@ function InteractiveTaskCheckbox({ initialChecked, onToggle }: { initialChecked:
             onChange={(e) => {
                 if (line == null) return;
                 const next = e.target.checked;
-                setChecked(next);
-                onToggle(line, next);
+                if (onToggle(line, next)) setChecked(next);
             }}
             className="mr-2 cursor-pointer accent-[var(--accent)]"
         />
@@ -684,6 +686,8 @@ function MarkdownPreviewImpl({
     filePath,
     markdownBodyRef,
     onContentChange,
+    getLiveContent,
+    documentId,
     onScrollFraction,
     registerScroller,
     onWikilinkClick,
@@ -750,16 +754,14 @@ function MarkdownPreviewImpl({
     // toggled task N+1). A line number identifies the task regardless of how
     // many times anything rendered.
     const handleTaskToggle = useCallback((bodyLine: number, checked: boolean) => {
-        if (!onContentChange) return;
-        const lines = contentRef.current.split("\n");
-        // node positions are body-relative (frontmatter is stripped before
-        // react-markdown sees the text) and 1-based.
-        const i = bodyLine - 1 + fmOffsetRef.current;
-        const taskRe = /^(\s*[-*+]\s+\[)([ xX])(\]\s+)/;
-        if (i < 0 || i >= lines.length || !taskRe.test(lines[i])) return;
-        lines[i] = lines[i].replace(taskRe, `$1${checked ? "x" : " "}$3`);
-        onContentChange(lines.join("\n"));
-    }, [onContentChange]);
+        if (!onContentChange) return false;
+        const shown = shownRef.current;
+        const updated = setShownTask(shown.content, getLiveContent?.() ?? contentRef.current,
+            bodyLine + shown.frontmatterLines, checked);
+        if (updated === null) return false;
+        onContentChange(updated);
+        return true;
+    }, [getLiveContent, onContentChange]);
 
     const components = useMemo(() => ({
         img: ({ src, alt, node: _node, ...props }: WithNode<React.ImgHTMLAttributes<HTMLImageElement>>) => (
@@ -976,7 +978,7 @@ function MarkdownPreviewImpl({
         () => parseFrontmatter(content),
         [content]
     );
-    fmOffsetRef.current = hasFrontmatter
+    const frontmatterLines = hasFrontmatter
         ? Math.max(0, content.split("\n").length - parsedBody.split("\n").length)
         : 0;
 
@@ -1025,11 +1027,18 @@ function MarkdownPreviewImpl({
     // inside a transition. A burst of edits (already coalesced by App's debounce)
     // never blocks the commit that paints the latest keystroke, and React can
     // interrupt + restart this reconcile if newer input arrives. PREVIEW-01.
-    const [renderedBody, setRenderedBody] = useState(renderBody);
+    const source = useMemo(() => ({ body: renderBody, content, documentId, frontmatterLines }),
+        [renderBody, content, documentId, frontmatterLines]);
+    const [rendered, setRendered] = useState(source);
     const [, startBodyTransition] = useTransition();
     useEffect(() => {
-        startBodyTransition(() => setRenderedBody(renderBody));
-    }, [renderBody]);
+        startBodyTransition(() => setRendered(source));
+    }, [source]);
+    const shown = rendered.documentId === documentId ? rendered : source;
+    const renderedBody = shown.body;
+    const shownRef = useRef(shown);
+    shownRef.current = shown;
+    fmOffsetRef.current = shown.frontmatterLines;
 
     // Cached scroll extent (scrollHeight - clientHeight). Reading scrollHeight in
     // the scroll handler forces a synchronous reflow on every event; instead we

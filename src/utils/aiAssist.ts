@@ -44,11 +44,12 @@ const AI_REQUEST_TIMEOUT_MS = 60_000;
  *  completion returns. */
 const AI_MAX_OUTPUT_CHARS = 200_000;
 
-/** True when the URL is well-formed and uses http(s). */
+/** A service address uses HTTP(S) with credentials supplied separately. */
 export function isValidEndpoint(raw: string): boolean {
     try {
         const u = new URL(raw);
-        return u.protocol === "http:" || u.protocol === "https:";
+        return (u.protocol === "http:" || u.protocol === "https:") &&
+            !u.username && !u.password && !u.href.includes("#");
     } catch {
         return false;
     }

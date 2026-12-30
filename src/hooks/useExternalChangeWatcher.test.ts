@@ -45,7 +45,18 @@ describe("useExternalChangeWatcher", () => {
     expect(o.reload).toHaveBeenCalledWith("C:/doc.md", expect.any(Function));
     expect(o.onReloaded).toHaveBeenCalled();
     expect(o.onConflict).not.toHaveBeenCalled();
-    expect(o.knownMtimeRef.current).toBe(200); // advanced so it won't re-fire
+    expect(o.knownMtimeRef.current).toBe(100); // the reload callback owns the revision it read
+  });
+
+  it("retries a failed read without treating the observed timestamp as saved", async () => {
+    (invoke as Mock).mockResolvedValue({ modified: 200 });
+    const reload = vi.fn().mockResolvedValue(false);
+    const o = setup({ reload });
+    await focus();
+    expect(o.knownMtimeRef.current).toBe(100);
+    await focus();
+    expect(reload).toHaveBeenCalledTimes(2);
+    expect(o.onReloaded).not.toHaveBeenCalled();
   });
 
   it("warns instead of reloading when the buffer is dirty", async () => {

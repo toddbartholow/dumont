@@ -51,6 +51,7 @@ import { useTheme } from "../context/useTheme";
 import { ensureFontLoaded } from "../fonts";
 import { fontStack } from "../utils/appearanceOptions";
 import { CODE_BLOCK_NODES, CODE_NODES, isInFrontmatter, isInSyntaxNode } from "../utils/syntaxContext";
+import { minimalDiff as minimalChange } from "../utils/rebaseEdit";
 import { Minimap, MINIMAP_WIDTH } from "./Minimap";
 
 /** Below this editor-pane width the minimap is suppressed — it would take too
@@ -237,18 +238,6 @@ function applyResultToView(view: EditorView, r: EditorResult) {
         selection: { anchor: r.selStart, head: r.selEnd },
         scrollIntoView: true,
     });
-}
-
-/** The single change that turns `old` into `next`: everything between their
- *  common prefix and common suffix. */
-function minimalChange(old: string, next: string): { from: number; to: number; insert: string } {
-    let p = 0;
-    const maxP = Math.min(old.length, next.length);
-    while (p < maxP && old.charCodeAt(p) === next.charCodeAt(p)) p++;
-    let s = 0;
-    const maxS = Math.min(old.length - p, next.length - p);
-    while (s < maxS && old.charCodeAt(old.length - 1 - s) === next.charCodeAt(next.length - 1 - s)) s++;
-    return { from: p, to: old.length - s, insert: next.slice(p, next.length - s) };
 }
 
 /**
@@ -1212,9 +1201,9 @@ function CodeEditorImpl({
         v.focus();
     }, []);
 
-    const handleFindJump = useCallback((start: number, end: number) => {
+    const handleFindJump = useCallback((start: number, end: number, expectedContent?: string) => {
         const v = viewRef.current;
-        if (!v) return;
+        if (!v || (expectedContent !== undefined && v.state.doc.toString() !== expectedContent)) return;
         // No v.focus() here: the find bar owns focus while open. Focusing the
         // editor on every auto-jump meant the keystroke after the 100ms match
         // debounce landed IN THE DOCUMENT, overwriting the matched text.
@@ -1222,11 +1211,12 @@ function CodeEditorImpl({
         // onClose below hands focus back.
         v.dispatch({ selection: { anchor: start, head: end }, scrollIntoView: true });
     }, []);
-    const handleFindReplace = useCallback((newContent: string, newCursor: number) => {
+    const handleFindReplace = useCallback((newContent: string, newCursor: number, expectedContent?: string) => {
         const v = viewRef.current;
-        if (!v) return;
+        if (!v || (expectedContent !== undefined && v.state.doc.toString() !== expectedContent)) return;
         applyResultToView(v, { text: newContent, selStart: newCursor, selEnd: newCursor });
     }, []);
+    const getFindContent = useCallback(() => viewRef.current?.state.doc.toString(), []);
 
     // The AI bubble's Replace and Insert write to aiRangeRef, which has been
     // mapped through every edit made while the model was working. They used to
@@ -1314,6 +1304,8 @@ function CodeEditorImpl({
                     isOpen={findOpen}
                     initialMode={findMode}
                     content={content}
+                    getCurrentContent={getFindContent}
+                    documentId={docSwapId}
                     selectionStart={selStartForFind}
                     onClose={() => { setFindOpen(false); viewRef.current?.focus(); }}
                     onJumpTo={handleFindJump}

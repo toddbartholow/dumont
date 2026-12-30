@@ -10,7 +10,7 @@ mod pdf;
 mod settings;
 mod themes;
 
-use commands::{read_file, save_file, write_export_file, get_file_info, list_directory_files, search_files, find_backlinks, save_image, read_image_file, ai_key_present, set_ai_key};
+use commands::{read_file, save_file, write_export_file, get_file_info, list_directory_files, search_files, find_backlinks, save_image, read_image_file};
 use tauri::{Manager, Emitter};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -241,6 +241,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             read_file,
             save_file,
+            commands::save_file_copy,
             write_export_file,
             get_file_info,
             list_directory_files,
@@ -248,8 +249,10 @@ pub fn run() {
             find_backlinks,
             save_image,
             read_image_file,
-            ai_key_present,
-            set_ai_key,
+            commands::ai_key_status,
+            commands::set_ai_key,
+            commands::approve_ai_key,
+            commands::import_legacy_ai_key,
             get_cli_files,
             menu::set_recent_files,
             settings::read_settings,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { findSpans, isValidPattern } from "../utils/findReplace";
 import { isImeComposing } from "../utils/ime";
+import { runRegex } from "../utils/regexSearch";
 
 /**
  * Find-in-preview for reader mode (FIND-01). Searches the rendered markdown
@@ -16,6 +17,7 @@ import { isImeComposing } from "../utils/ime";
 interface PreviewFindBarProps {
     /** The rendered markdown body (App's previewRef / markdownBodyRef). */
     rootRef: React.RefObject<HTMLElement | null>;
+    documentId?: number;
     onClose: () => void;
     /** Bump to refocus and select the query on an already-open bar. The VALUE is
      *  meaningless; only that it changed matters. Required for the same reason as
@@ -40,13 +42,13 @@ const cssHighlights = (): HighlightsRegistry | null => {
 // time, so Match case and Regex mean the same thing in both views. The one
 // difference is inherent: a regex sees a single text node, so `^` and `$`
 // anchor to the ends of a run of text, not of a line.
-function collectMatches(root: HTMLElement, query: string, caseSensitive: boolean, regex: boolean): Range[] {
+function collectMatches(root: HTMLElement, query: string, caseSensitive: boolean): Range[] {
     const ranges: Range[] = [];
-    if (!query || !isValidPattern(query, regex)) return ranges;
+    if (!query) return ranges;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let node: Node | null;
     while ((node = walker.nextNode())) {
-        for (const [start, end] of findSpans((node as Text).data, query, caseSensitive, regex)) {
+        for (const [start, end] of findSpans((node as Text).data, query, caseSensitive, false)) {
             const r = new Range();
             r.setStart(node, start);
             r.setEnd(node, end);
@@ -65,12 +67,13 @@ function clearHighlights() {
     }
 }
 
-export function PreviewFindBar({ rootRef, onClose, focusSignal }: PreviewFindBarProps) {
+export function PreviewFindBar({ rootRef, documentId, onClose, focusSignal }: PreviewFindBarProps) {
     const [query, setQuery] = useState("");
     const [activeIdx, setActiveIdx] = useState(0);
     const [matchCount, setMatchCount] = useState(0);
     const [caseSensitive, setCaseSensitive] = useState(false);
     const [regex, setRegex] = useState(false);
+    const [regexStatus, setRegexStatus] = useState("");
     const rangesRef = useRef<Range[]>([]);
     const inputRef = useRef<HTMLInputElement>(null);
 
@@ -94,9 +97,36 @@ export function PreviewFindBar({ rootRef, onClose, focusSignal }: PreviewFindBar
     // Recompute matches when the query changes (debounced a touch so typing
     // in the find box doesn't walk the whole document per keystroke).
     useEffect(() => {
-        const id = window.setTimeout(() => {
+        const controller = new AbortController();
+        const id = window.setTimeout(async () => {
             const root = rootRef.current;
-            const ranges = root ? collectMatches(root, effectiveQuery, caseSensitive, regex) : [];
+            let ranges: Range[] = [];
+            setRegexStatus("");
+            if (root && regex && effectiveQuery && isValidPattern(effectiveQuery, true)) {
+                const nodes: Text[] = [];
+                const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+                for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node as Text);
+                const texts = nodes.map((node) => node.data);
+                setRegexStatus("Searching…");
+                const result = await runRegex({ kind: "find", texts, query: effectiveQuery, caseSensitive,
+                    limit: MAX_MATCHES }, controller.signal);
+                if (controller.signal.aborted || root !== rootRef.current) return;
+                if (result.kind === "matches") {
+                    for (const { textIndex, start, end } of result.matches) {
+                        const node = nodes[textIndex];
+                        if (!root.contains(node) || node.data !== texts[textIndex]) continue;
+                        const range = new Range();
+                        range.setStart(node, start);
+                        range.setEnd(node, end);
+                        ranges.push(range);
+                    }
+                    setRegexStatus("");
+                } else {
+                    setRegexStatus(result.kind === "timed-out" ? "Pattern took too long" : "Regex search unavailable");
+                }
+            } else if (root && !regex) {
+                ranges = collectMatches(root, effectiveQuery, caseSensitive);
+            }
             rangesRef.current = ranges;
             setMatchCount(ranges.length);
             setActiveIdx(0);
@@ -108,8 +138,11 @@ export function PreviewFindBar({ rootRef, onClose, focusSignal }: PreviewFindBar
                 reg.delete(HIGHLIGHT_ACTIVE);
             }
         }, 120);
-        return () => window.clearTimeout(id);
-    }, [effectiveQuery, caseSensitive, regex, rootRef]);
+        return () => {
+            window.clearTimeout(id);
+            controller.abort();
+        };
+    }, [documentId, effectiveQuery, caseSensitive, regex, rootRef]);
 
     // Mark + scroll the active match into view.
     useEffect(() => {
@@ -150,6 +183,7 @@ export function PreviewFindBar({ rootRef, onClose, focusSignal }: PreviewFindBar
     const patternInvalid = !isValidPattern(effectiveQuery, regex);
     const totalLabel = patternInvalid
         ? "Invalid pattern"
+        : regex && regexStatus ? regexStatus
         : matchCount === 0
             ? (effectiveQuery ? "No results" : "")
             : `${activeIdx + 1} of ${matchCount}`;

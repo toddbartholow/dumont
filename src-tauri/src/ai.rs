@@ -43,7 +43,9 @@ pub struct AiCancel(Mutex<HashMap<u32, tokio::sync::oneshot::Sender<()>>>);
 /// requests instead of being rebuilt per call.
 fn client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(reqwest::Client::new)
+    CLIENT.get_or_init(|| reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build().expect("default AI HTTP client"))
 }
 
 /// Split off every complete line in `buf` (up to and including the last
@@ -225,10 +227,7 @@ pub async fn ai_request(
 ) -> Result<(), String> {
     // The frontend validates too, but the endpoint is user-configured input
     // crossing a trust boundary, so re-check here (defense in depth).
-    let url = match reqwest::Url::parse(&endpoint) {
-        Ok(u) if matches!(u.scheme(), "http" | "https") => u,
-        _ => return Err("AI endpoint must be a valid http:// or https:// URL.".to_string()),
-    };
+    let url = parse_ai_endpoint(&endpoint)?;
 
     // Read the key from the keychain on the blocking pool. The read is blocking
     // and, on unsigned macOS builds, can raise an UNBOUNDED permission prompt, so
@@ -236,7 +235,8 @@ pub async fn ai_request(
     // an empty one) proceeds WITHOUT an Authorization header, which is exactly what
     // a local endpoint like Ollama wants; a real keychain error is surfaced rather
     // than sent on as a silent 401.
-    let api_key = match tokio::task::spawn_blocking(commands::read_ai_key).await {
+    let key_url = url.clone();
+    let api_key = match tokio::task::spawn_blocking(move || commands::read_ai_key(&key_url)).await {
         Ok(Ok(key)) => key,
         Ok(Err(e)) => {
             return Err(format!("Could not read the AI API key from the keychain: {e}"));
@@ -248,7 +248,7 @@ pub async fn ai_request(
     check_key_transport(&url, api_key.as_deref())?;
 
     let request = run_request(
-        &endpoint,
+        url.as_str(),
         api_key,
         body,
         connect_timeout_ms,
@@ -259,6 +259,14 @@ pub async fn ai_request(
         },
     );
     run_cancellable(&state, id, request).await
+}
+
+pub fn parse_ai_endpoint(endpoint: &str) -> Result<reqwest::Url, String> {
+    match reqwest::Url::parse(endpoint) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") && url.username().is_empty() &&
+            url.password().is_none() && url.fragment().is_none() => Ok(url),
+        _ => Err("Use an http:// or https:// AI endpoint without URL credentials or a fragment.".to_string()),
+    }
 }
 
 /// Whether `url` points at this machine: 127.0.0.0/8, ::1 (also as an
@@ -291,7 +299,7 @@ fn is_loopback_host(url: &reqwest::Url) -> bool {
 /// to loopback (Ollama, LM Studio). A keyless request to remote http is still
 /// allowed: there is nothing secret in it, and a LAN model server with no auth
 /// is a real setup.
-fn check_key_transport(url: &reqwest::Url, api_key: Option<&str>) -> Result<(), String> {
+pub fn check_key_transport(url: &reqwest::Url, api_key: Option<&str>) -> Result<(), String> {
     let has_key = api_key.is_some_and(|k| !k.is_empty());
     if has_key && url.scheme() == "http" && !is_loopback_host(url) {
         return Err(

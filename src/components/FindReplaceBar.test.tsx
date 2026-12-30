@@ -11,6 +11,9 @@ import { CodeEditor } from "./CodeEditor";
 import { FindReplaceBar } from "./FindReplaceBar";
 import { TestProviders } from "../test/providers";
 import { installCodeMirrorDomPolyfills } from "../test/codemirrorDom";
+import { evaluateRegex, type RegexRequest } from "../utils/regexOperation";
+
+vi.mock("../utils/regexSearch", () => ({ runRegex: async (request: RegexRequest) => evaluateRegex(request) }));
 
 beforeAll(installCodeMirrorDomPolyfills);
 
@@ -318,11 +321,12 @@ describe("Replace against a stale match list", () => {
         expect(last()).toBe("x Foo x");
     });
 
-    it("two quick presses replace two separate matches (regex)", async () => {
+    it("replaces two separate regex matches without waiting for the find debounce", async () => {
         const { last, button } = await openReplace("a1 b2 c3", "([a-z])(\\d)", "$2$1", ["Regex"]);
         fireEvent.click(button);
+        await waitFor(() => expect(last()).toBe("1a b2 c3"));
         fireEvent.click(button);
-        expect(last()).toBe("1a 2b c3");
+        await waitFor(() => expect(last()).toBe("1a 2b c3"));
     });
 
     it("moves past a replacement that still contains the query", async () => {

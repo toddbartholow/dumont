@@ -8,7 +8,7 @@ export interface UseExternalChangeWatcherOptions {
   contentRef: RefObject<string>;
   /** Last-persisted content. */
   originalContentRef: RefObject<string>;
-  /** Known on-disk mtime (ms). Updated in place when a newer mtime is seen. */
+  /** Mtime of the version the editor actually read or saved. */
   knownMtimeRef: RefObject<number>;
   /** True while an AI review is pending — don't reload over a proposed diff. */
   isReviewActiveRef: RefObject<boolean>;
@@ -57,9 +57,7 @@ export function useExternalChangeWatcher({
         // of the tab they just chose. EXT-02.
         if (filePathRef.current !== path) return;
         const known = knownMtimeRef.current ?? 0;
-        if (known > 0 && info.modified > known) {
-          // Update first so a failed/declined reload doesn't re-toast forever.
-          knownMtimeRef.current = info.modified;
+        if (known > 0 && info.modified !== known) {
           if (contentRef.current === originalContentRef.current) {
             // Clean now, but the read takes time too. If the user types or switches
             // during it, the reload is dropped rather than installed over their edits,
@@ -67,7 +65,8 @@ export function useExternalChangeWatcher({
             const judged = contentRef.current;
             const reloaded = await reload(
               path,
-              () => filePathRef.current === path && contentRef.current === judged
+              () => filePathRef.current === path && contentRef.current === judged &&
+                knownMtimeRef.current === known && !isReviewActiveRef.current
             );
             if (reloaded) onReloaded();
             else if (filePathRef.current === path && contentRef.current !== originalContentRef.current) onConflict();

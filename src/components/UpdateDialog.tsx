@@ -76,7 +76,10 @@ const NOTES_COMPONENTS: Components = {
  * an untitled one above all, was simply gone. The download comes first and the
  * question second, so anything typed while it downloads is asked about too.
  */
-export function UpdateDialog({ confirmRestart }: { confirmRestart?: () => Promise<boolean> }) {
+export function UpdateDialog({ confirmRestart, onInstallFailed }: {
+    confirmRestart?: () => Promise<boolean>;
+    onInstallFailed?: () => void;
+}) {
     const [update, setUpdate] = useState<Update | null>(null);
     const [phase, setPhase] = useState<Phase>("available");
     // 0..1 once the content length is known; -1 = indeterminate.
@@ -168,6 +171,7 @@ export function UpdateDialog({ confirmRestart }: { confirmRestart?: () => Promis
             await update.install();
             await relaunch();
         } catch (e) {
+            onInstallFailed?.();
             setError(e instanceof Error ? e.message : String(e));
             setPhase("error");
         }

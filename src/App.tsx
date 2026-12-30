@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense, type CSSProperties } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo, useReducer, lazy, Suspense, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { recentPathFromMenuId } from "./utils/menuActions";
 import { open, save, ask } from "@tauri-apps/plugin-dialog";
@@ -86,7 +86,7 @@ import { getRecentFiles } from "./utils/persistence";
 import {
   addRecentFile,
   clearRecentFiles,
-  aiKeyPresent,
+  aiKeyStatus,
   initAIKey,
   getLastFile,
   getSavedViewMode,
@@ -96,7 +96,9 @@ import {
   setLastFile,
   setSavedViewMode,
   setSplitRatio,
+  type SessionTab,
 } from "./utils/persistence";
+import { readDrafts, restoreDraft, writeDrafts, type RecoveryDraft } from "./utils/draftRecovery";
 import { claimBoot } from "./utils/boot";
 import { resolveRelativePath } from "./utils/resolveRelativePath";
 import { errMessage } from "./utils/errors";
@@ -224,10 +226,6 @@ function AppContent() {
   // trap down and throw the user's keyboard position away mid-dialog.
   const handleCloseSettings = useCallback(() => {
     closeModal.settings();
-    // hasAiKey is not re-read here: the key changes only through the Settings
-    // field, which reports its new presence via onAiKeyPresenceChange once the
-    // write lands. Re-reading on close would race that write (Escape commits on
-    // unmount, after this runs) and could show a just-saved key as absent.
   }, [closeModal]);
   // Open-file tabs. The live state above is always the ACTIVE tab; `tabs` holds
   // the snapshots of every open file (incl. the active one). TABS-01.
@@ -239,20 +237,20 @@ function AppContent() {
   const conflictedTabsRef = useRef(conflictedTabs);
   conflictedTabsRef.current = conflictedTabs;
   const markConflicted = useCallback((id: string | null) => {
-    if (id === null) return;
-    setConflictedTabs((s) => (s.has(id) ? s : new Set(s).add(id)));
+    if (id === null || conflictedTabsRef.current.has(id)) return;
+    const next = new Set(conflictedTabsRef.current).add(id);
+    conflictedTabsRef.current = next;
+    setConflictedTabs(next);
   }, []);
   const clearConflict = useCallback((id: string | null) => {
-    if (id === null) return;
-    setConflictedTabs((s) => {
-      if (!s.has(id)) return s;
-      const next = new Set(s);
-      next.delete(id);
-      return next;
-    });
+    if (id === null || !conflictedTabsRef.current.has(id)) return;
+    const next = new Set(conflictedTabsRef.current);
+    next.delete(id);
+    conflictedTabsRef.current = next;
+    setConflictedTabs(next);
   }, []);
-  // Bumped by Ctrl+S on a conflicted tab, to move focus to the choice it has to make first.
-  const [conflictFocus, setConflictFocus] = useState(0);
+  const [conflictFocus, setConflictFocus] = useState<string | null>(null);
+  const clearConflictFocus = useCallback(() => setConflictFocus(null), []);
   // Bumped on every genuine document swap (tab switch, file open, new file) so
   // the editor can reset its undo history and Ctrl+Z can't reach into the
   // previously-shown document. See CodeEditor's docSwapId effect. TABS-03.
@@ -266,6 +264,7 @@ function AppContent() {
   // does not.
   const { values: settingValues } = useSettings();
   const [hasAiKey, setHasAiKey] = useState(false);
+  const [aiKeyRevision, refreshAiKey] = useReducer((revision: number) => revision + 1, 0);
   const aiConfig = useMemo(() => ({
     endpoint: (settingValues["ai.endpoint"] as string) ?? "",
     model: (settingValues["ai.model"] as string) ?? "",
@@ -450,7 +449,9 @@ function AppContent() {
   // (still heavy) full re-parse fires. Combined with the preview's startTransition
   // render, this keeps typing responsive on large files. PREVIEW-01.
   const previewDebounceMs = content.length > 40_000 ? 250 : content.length > 12_000 ? 160 : 80;
-  const deferredContent = useDebouncedValue(content, previewDebounceMs);
+  const previewSource = useMemo(() => ({ content, docSwapId }), [content, docSwapId]);
+  const deferredSource = useDebouncedValue(previewSource, previewDebounceMs);
+  const deferredContent = deferredSource.docSwapId === docSwapId ? deferredSource.content : content;
   // What the Markdown readers (the preview, the outline, the palette's heading
   // list) see. Nothing, for a config file: a `# comment` in TOML or YAML is not
   // a heading, and rendering a large JSON file as prose is wasted work.
@@ -496,6 +497,10 @@ function AppContent() {
   const closedTabsRef = useRef<{ path: string; cursorLine?: number }[]>([]);
   const liveRef = useRef({ filePath, fileName, content, originalContent, fileSize });
   liveRef.current = { filePath, fileName, content, originalContent, fileSize };
+  const unavailableTabsRef = useRef<SessionTab[]>([]);
+  const draftStoreReady = useRef(false);
+  const draftWritesSuspended = useRef(false);
+  const draftWarningShown = useRef(false);
   // The line we'd return to when this file is re-activated: the caret line while
   // editing, or the top-visible line in reader mode. TABS-02.
   const currentLineRef = useRef(1);
@@ -548,6 +553,7 @@ function AppContent() {
   const applyTabToLive = useCallback((tab: TabState) => {
     setProposedDoc(null); // an AI review belongs to the file we're leaving
     bumpDocSwap(); // new document → editor resets undo history. TABS-03.
+    liveRef.current = { ...tab };
     setFilePath(tab.filePath);
     setFileName(tab.fileName);
     setContent(tab.content);
@@ -753,9 +759,14 @@ function AppContent() {
   // Migrate any legacy plaintext key into the keychain, then record whether a key
   // is now saved so the AI surfaces can prompt for one when it is missing. The key
   // itself is never fetched into the webview (SECURITY-01).
+  const aiEndpoint = aiConfig.endpoint;
   useEffect(() => {
-    initAIKey().then(() => aiKeyPresent()).then(setHasAiKey);
-  }, []);
+    let current = true;
+    void initAIKey().then(() => aiKeyStatus(aiEndpoint)).then((status) => {
+      if (current) setHasAiKey(status === "approved");
+    });
+    return () => { current = false; };
+  }, [aiEndpoint, aiKeyRevision]);
 
   useEffect(() => {
     // Resolve the launch file once on app start. PULL model: ask the backend
@@ -780,6 +791,11 @@ function AppContent() {
       // Prefer the full saved session (TABS-07); fall back to the single
       // lastFile for sessions saved before multi-tab restore existed.
       const session = getSession();
+      const drafts = readDrafts();
+      const savedDrafts = new Map<string, RecoveryDraft>();
+      for (const draft of drafts ?? []) {
+        if (draft.filePath) savedDrafts.set(draft.filePath, draft);
+      }
       const cursorByPath = new Map<string, number | undefined>();
       let paths: string[] = [];
       let activePath: string | null = null;
@@ -800,72 +816,84 @@ function AppContent() {
         }
         activePath = cliFiles[0];
       }
+      paths = [...new Set([...paths, ...savedDrafts.keys()])];
+      const restorablePaths = new Set(session?.tabs.map((tab) => tab.path) ?? paths.filter((p) => !cliFiles.includes(p)));
 
-      if (paths.length === 0) {
-        setBooting(false);
-        return;
-      }
-
-      // Read each file, skipping any that have gone missing / too large. The CLI
-      // file's failure is always surfaced (the user explicitly asked for it).
-      const loaded: TabState[] = [];
+      const restored: TabState[] = [];
       let activeId: string | null = null;
-      for (const p of paths) {
-        try {
-          const fd = await invoke<FileData>("read_file", { path: p });
-          const id = newTabId();
-          loaded.push({
-            id, filePath: fd.path, fileName: fd.name,
-            content: fd.content, originalContent: fd.content,
-            fileSize: fd.size, knownMtime: fd.modified ?? 0,
-            cursorLine: cursorByPath.get(p),
-          });
-          if (p === activePath) activeId = id;
-        } catch (err) {
-          const msg = errMessage(err);
-          if (cliFiles.includes(p)) {
-            showToast(`Could not open file: ${msg || p}`, "error");
-          } else if (/too large/i.test(msg)) {
-            showToast(`Could not restore "${p}": ${msg}`, "error");
+      // Bound the number of concurrent reads. Give the active path the first slot.
+      const readPaths = activePath ? [activePath, ...paths.filter((p) => p !== activePath)] : paths;
+      const results = new Map<string, FileData>();
+      for (let start = 0; start < readPaths.length; start += 6) {
+        await Promise.all(readPaths.slice(start, start + 6).map(async (p) => {
+          try {
+            results.set(p, await invoke<FileData>("read_file", { path: p }));
+          } catch (err) {
+            if (restorablePaths.has(p)) unavailableTabsRef.current.push({ path: p, cursorLine: cursorByPath.get(p) });
+            if (cliFiles.includes(p)) showToast(`Could not open file: ${errMessage(err) || p}`, "error");
           }
-          // Otherwise a stale session entry — drop it quietly.
-        }
+        }));
       }
-
-      if (loaded.length === 0) {
-        // Forget the dead session, unless the user opened something while it was
-        // being read: that file is now the last one, and it is not ours to clear.
-        if (tabsRef.current.length === 0) {
-          setSession(null);
-          setLastFile(null);
+      const pendingDrafts = new Set(drafts ?? []);
+      for (const p of paths) {
+        const fd = results.get(p);
+        if (!fd) continue;
+        const draft = savedDrafts.get(p);
+        const id = newTabId();
+        const disk: TabState = {
+          id, filePath: fd.path, fileName: fd.name,
+          content: fd.content, originalContent: fd.content,
+          fileSize: fd.size, knownMtime: fd.modified ?? 0,
+          cursorLine: cursorByPath.get(p),
+        };
+        if (draft && !findTabByPath(tabsRef.current, fd.path)) {
+          const recovered = restoreDraft(id, draft, disk);
+          restored.push(recovered.tab);
+          if (recovered.conflicted) markConflicted(id);
+          pendingDrafts.delete(draft);
+        } else {
+          restored.push(disk);
         }
+        if (p === activePath) activeId = id;
+      }
+      for (const draft of pendingDrafts) {
+        restored.push(restoreDraft(newTabId(), draft).tab);
+      }
+      draftStoreReady.current = drafts !== null;
+      if (drafts === null) showToast("Draft recovery storage could not be read. Save your work to keep it.", "error");
+      if (drafts?.length) showToast("Unsaved drafts recovered", "info");
+      const unavailable = unavailableTabsRef.current.length;
+      if (unavailable) showToast(`Could not reopen ${unavailable} ${unavailable === 1 ? "file" : "files"}. Dumont will try again on the next launch.`, "error");
+
+      if (restored.length === 0) {
         setBooting(false);
         return;
       }
       // The user already opened or started something while the restore was reading
       // (Ctrl+N and typing, a dropped file, a .md forwarded by the single-instance
-      // plugin). Committing `loaded` as the whole list here used to discard that tab
+      // plugin). Committing the restored list by itself used to discard that tab
       // and everything typed into it. Merge the restored tabs in instead, and leave
       // the user's tab, which is the live buffer, on screen. BOOT-01.
       if (tabsRef.current.length > 0) {
-        commitTabs(mergeRestoredTabs(loaded, tabsRef.current));
+        commitTabs(mergeRestoredTabs(restored, tabsRef.current));
         setBooting(false);
         return;
       }
-      if (!activeId) activeId = loaded[0].id;
-      const activeTabData = loaded.find((t) => t.id === activeId)!;
+      const activeTabData = restored.find((t) => t.id === activeId) ?? restored[0];
 
       bumpDocSwap(); // restored document → editor starts with clean undo history
-      commitTabs(loaded);
-      setActiveTab(activeId);
+      commitTabs(restored);
+      setActiveTab(activeTabData.id);
       setFilePath(activeTabData.filePath);
       setFileName(activeTabData.fileName);
       setContent(activeTabData.content);
-      setOriginalContent(activeTabData.content);
+      setOriginalContent(activeTabData.originalContent);
       setFileSize(activeTabData.fileSize);
       knownMtimeRef.current = activeTabData.knownMtime;
-      addRecentFile(activeTabData.filePath!, activeTabData.fileName);
-      setLastFile(activeTabData.filePath);
+      if (activeTabData.filePath) {
+        addRecentFile(activeTabData.filePath, activeTabData.fileName);
+        setLastFile(activeTabData.filePath);
+      }
       // Restore the active tab's caret line once the editor has mounted.
       const line = activeTabData.cursorLine ?? 1;
       if (line > 1) {
@@ -875,7 +903,8 @@ function AppContent() {
         );
       }
       // Applied once for the whole restored session, not per tab. READ-01.
-      if (settingValues["files.openInReader"]) setMode("preview");
+      if (!activeTabData.filePath) setMode("code");
+      else if (settingValues["files.openInReader"]) setMode("preview");
       setBooting(false);
     })();
     // Run only once on mount
@@ -916,6 +945,7 @@ function AppContent() {
     () =>
       new Promise<boolean>((resolve) => {
         if (collectDirtyTabs().length === 0) {
+          if (draftStoreReady.current) writeDrafts([]);
           resolve(true);
           return;
         }
@@ -947,6 +977,8 @@ function AppContent() {
             settleRestartGate(false);
             setUnsavedBefore("closing");
             showModal("unsavedBeforeClose");
+          } else if (draftStoreReady.current) {
+            writeDrafts([]);
           }
         })
         .then((fn) => {
@@ -966,11 +998,16 @@ function AppContent() {
   // Close-dialog handlers. destroy() skips the close-requested event, so we
   // don't loop back into the dialog we just answered.
   const forceCloseWindow = useCallback(() => {
-    Window.getCurrent().destroy().catch(() => {/* browser dev mode */});
-  }, []);
+    Window.getCurrent().destroy().catch(() => {
+      draftWritesSuspended.current = false;
+      showToast("The window could not close.", "error");
+    });
+  }, [showToast]);
   // The dialog was answered with save or discard: let a waiting update restart,
   // or else close the window.
   const proceedPastUnsaved = useCallback(() => {
+    draftWritesSuspended.current = true;
+    if (draftStoreReady.current) writeDrafts([]);
     if (restartGateRef.current) settleRestartGate(true);
     else forceCloseWindow();
   }, [settleRestartGate, forceCloseWindow]);
@@ -991,6 +1028,7 @@ function AppContent() {
         return;
       }
       knownMtimeRef.current = mtime;
+      liveRef.current = { ...liveRef.current, ...as, originalContent: written };
       setOriginalContent(written);
       if (as) {
         setFilePath(as.filePath);
@@ -999,7 +1037,7 @@ function AppContent() {
         // the just-saved file switches to this tab instead of duplicating it. TABS-01.
         if (tabId !== null) {
           commitTabs(tabsRef.current.map((t) => (t.id === tabId ? {
-            ...t, ...as, content: written, originalContent: written, knownMtime: mtime,
+            ...t, ...as, content: liveRef.current.content, originalContent: written, knownMtime: mtime,
           } : t)));
         }
       }
@@ -1022,8 +1060,7 @@ function AppContent() {
     markConflicted(id);
     activateTab(id);
     showToast(`"${fileName}" changed on disk. Choose which version to keep, then close again.`, "error");
-    // After the bar has mounted: it only takes focus on a CHANGE of the signal.
-    window.setTimeout(() => setConflictFocus((n) => n + 1), 0);
+    setConflictFocus(id);
   }, [markConflicted, activateTab, showToast]);
 
   // Save EVERY dirty tab, then close. An untitled tab prompts for a location;
@@ -1041,7 +1078,9 @@ function AppContent() {
       holdForConflict(parked.id, parked.fileName);
       return;
     }
-    for (const t of dirty) {
+    for (const { id } of dirty) {
+      const t = collectDirtyTabs().find((tab) => tab.id === id);
+      if (!t) continue;
       let path = t.filePath;
       if (!path) {
         const selected = await save({
@@ -1081,8 +1120,12 @@ function AppContent() {
         return; // don't close on a failed save — the user would lose the buffer
       }
     }
+    if (collectDirtyTabs().length > 0) {
+      showModal("unsavedBeforeClose");
+      return;
+    }
     proceedPastUnsaved();
-  }, [collectDirtyTabs, proceedPastUnsaved, settleRestartGate, showToast, hideModal, knownMtimeOf, recordSave, holdForConflict]);
+  }, [collectDirtyTabs, proceedPastUnsaved, settleRestartGate, showToast, hideModal, showModal, knownMtimeOf, recordSave, holdForConflict]);
 
   const handleDiscardAndCloseWindow = useCallback(() => {
     hideModal("unsavedBeforeClose");
@@ -1212,12 +1255,11 @@ function AppContent() {
   // External-change detection for BACKGROUND tabs. The active tab is handled by
   // useExternalChangeWatcher; on window focus we also stat every other open
   // file. A clean background tab silently refreshes its snapshot; a dirty one
-  // is marked conflicted, which parks its autosave, and gets a one-time warning (its
-  // knownMtime is advanced so it won't re-toast every focus). TABS-06, EXT-03.
+  // is marked conflicted, which parks its autosave, and gets a one-time warning.
   useEffect(() => {
     const onFocus = async () => {
       const activeId = activeTabIdRef.current;
-      const bg = tabsRef.current.filter((t) => t.id !== activeId && t.filePath);
+      const bg = tabsRef.current.filter((t) => t.id !== activeId && t.filePath && !conflictedTabsRef.current.has(t.id));
       for (const t of bg) {
         try {
           const info = await invoke<{ modified: number }>("get_file_info", { path: t.filePath! });
@@ -1229,7 +1271,8 @@ function AppContent() {
             // closed, brought to the front (its live state is then the truth, not this
             // snapshot), or typed into, and a reload now would replace those edits.
             const now = tabsRef.current.find((x) => x.id === t.id);
-            if (!now || now.id === activeTabIdRef.current || now.content !== t.content || now.originalContent !== t.originalContent) {
+            if (!now || now.id === activeTabIdRef.current || now.filePath !== t.filePath ||
+                now.knownMtime !== t.knownMtime || now.content !== t.content || now.originalContent !== t.originalContent) {
               continue;
             }
             commitTabs(
@@ -1240,7 +1283,9 @@ function AppContent() {
               )
             );
           } else {
-            commitTabs(tabsRef.current.map((x) => (x.id === t.id ? { ...x, knownMtime: info.modified } : x)));
+            const now = tabsRef.current.find((x) => x.id === t.id);
+            if (!now || now.id === activeTabIdRef.current || now.filePath !== t.filePath ||
+                now.knownMtime !== t.knownMtime || conflictedTabsRef.current.has(t.id)) continue;
             markConflicted(t.id);
             showToast(`"${t.fileName}" changed on disk in a background tab. Its autosave is paused until you choose which version to keep.`, "error");
           }
@@ -1250,6 +1295,45 @@ function AppContent() {
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [commitTabs, showToast, markConflicted]);
+
+  const persistDrafts = useCallback(() => {
+    if (!draftStoreReady.current || draftWritesSuspended.current) return;
+    const dirty = collectDirtyTabs();
+    const activeIndex = dirty.findIndex((tab) => tab.id === activeTabIdRef.current);
+    if (activeIndex > 0) dirty.unshift(...dirty.splice(activeIndex, 1));
+    const drafts = dirty.map((tab): RecoveryDraft => {
+      const active = tab.id === activeTabIdRef.current;
+      const snapshot = tabsRef.current.find((entry) => entry.id === tab.id);
+      return {
+        filePath: tab.filePath, fileName: tab.fileName, content: tab.content,
+        originalContent: active ? liveRef.current.originalContent : snapshot?.originalContent ?? "",
+        cursorLine: active ? currentLineRef.current : snapshot?.cursorLine,
+        conflicted: conflictedTabsRef.current.has(tab.id),
+      };
+    });
+    if (writeDrafts(drafts)) {
+      draftWarningShown.current = false;
+    } else if (!draftWarningShown.current) {
+      draftWarningShown.current = true;
+      showToast("Some drafts could not be backed up. Save them to keep your latest edits.", "error");
+    }
+  }, [collectDirtyTabs, showToast]);
+
+  const resumeDraftRecovery = useCallback(() => {
+    draftWritesSuspended.current = false;
+    persistDrafts();
+  }, [persistDrafts]);
+
+  useEffect(() => {
+    if (booting) return;
+    const timer = window.setTimeout(persistDrafts, 350);
+    return () => window.clearTimeout(timer);
+  }, [activeTabId, booting, conflictedTabs, content, originalContent, persistDrafts, tabs]);
+
+  useEffect(() => {
+    window.addEventListener("pagehide", persistDrafts);
+    return () => window.removeEventListener("pagehide", persistDrafts);
+  }, [persistDrafts]);
 
   // Persist the whole open-tab session (paths + which is active) so a relaunch
   // reopens everything, not just one file. Runs whenever the tab list or the
@@ -1265,16 +1349,15 @@ function AppContent() {
     if (booting) return;
     const activeId = activeTabIdRef.current;
     const persistable = tabs.filter((t) => t.filePath);
-    if (persistable.length === 0) {
-      setSession(null);
-      return;
-    }
     const sessTabs = persistable.map((t) => ({
       path: t.filePath!,
       cursorLine: t.id === activeId ? currentLineRef.current : t.cursorLine,
     }));
+    const openPaths = new Set(sessTabs.map((t) => t.path));
+    unavailableTabsRef.current = unavailableTabsRef.current.filter((t) => !openPaths.has(t.path));
+    const remembered = [...sessTabs, ...unavailableTabsRef.current];
     const activeIdx = persistable.findIndex((t) => t.id === activeId);
-    setSession({ tabs: sessTabs, activeIndex: activeIdx < 0 ? 0 : activeIdx });
+    setSession(remembered.length ? { tabs: remembered, activeIndex: Math.max(0, activeIdx) } : null);
   }, [tabs, activeTabId, booting]);
 
   // Open a file: if it's already in a tab, just switch to it (preserving any
@@ -1391,7 +1474,13 @@ function AppContent() {
     const outcome = await saveThenClose(data, {
       pickPath: (defaultName) =>
         save({ filters: [{ name: "Markdown", extensions: ["md"] }], defaultPath: defaultName }),
-      save: (path, content) => saveDocument(path, content, { expectedMtime }),
+      save: async (path, content) => {
+        const mtime = await saveDocument(path, content, { expectedMtime });
+        recordSave(prompt.id, content, mtime, data.filePath ? undefined : {
+          filePath: path,
+          fileName: path.replace(/\\/g, "/").split("/").pop() || data.fileName,
+        });
+      },
       onError: (msg) => showToast(msg || "Failed to save file", "error"),
       isConflict: isConflictError,
     });
@@ -1407,15 +1496,19 @@ function AppContent() {
     // and the mention only now exists on disk. Nothing else would tell the panel, as
     // the window never lost focus.
     bumpSaved();
+    if (collectDirtyTabs().some((tab) => tab.id === prompt.id)) return;
     setCloseTabPrompt(null);
     finalizeCloseTab(prompt.id);
-  }, [closeTabPrompt, getTabSaveData, showToast, finalizeCloseTab, bumpSaved, knownMtimeOf, holdForConflict]);
+  }, [closeTabPrompt, getTabSaveData, showToast, finalizeCloseTab, bumpSaved, knownMtimeOf, holdForConflict, recordSave, collectDirtyTabs]);
 
   const handleDiscardCloseTab = useCallback(() => {
     const prompt = closeTabPrompt;
     setCloseTabPrompt(null);
-    if (prompt) finalizeCloseTab(prompt.id);
-  }, [closeTabPrompt, finalizeCloseTab]);
+    if (prompt) {
+      finalizeCloseTab(prompt.id);
+      persistDrafts();
+    }
+  }, [closeTabPrompt, finalizeCloseTab, persistDrafts]);
 
   // Listen for Tauri drag-drop events
   useEffect(() => {
@@ -1666,7 +1759,7 @@ function AppContent() {
   // was happening anyway, and the linter is what finally made the chain visible. liveRef is
   // written during render (App.tsx, "the live state IS the active tab"), so it is never
   // staler than the closure it replaces.
-  const handleSaveAs = useCallback(async () => {
+  const saveAs = useCallback(async (createOnly: boolean) => {
     const { content: live, fileName: liveName } = liveRef.current;
     // Taken BEFORE the dialog and the write: both await, and the tab in front afterwards
     // need not be the one being saved (see recordSave).
@@ -1677,7 +1770,7 @@ function AppContent() {
     });
     if (!selected) return;
     try {
-      const mtime = await saveDocument(selected, live);
+      const mtime = await saveDocument(selected, live, { createOnly });
       const name = selected.replace(/\\/g, "/").split("/").pop() || "Untitled";
       recordSave(tabId, live, mtime, { filePath: selected, fileName: name });
       // The buffer belongs to the new path now; whatever happened to the old one is moot.
@@ -1691,6 +1784,8 @@ function AppContent() {
       showToast(msg || "Failed to save file", "error");
     }
   }, [showToast, recordSave, clearConflict]);
+  const handleSaveAs = useCallback(() => saveAs(false), [saveAs]);
+  const handleConflictSaveCopy = useCallback(() => saveAs(true), [saveAs]);
 
   // Save file (Save As if no path yet). Reads the live buffer from liveRef for the same
   // reason handleSaveAs does: this callback is what the command palette's memo hangs off,
@@ -1707,7 +1802,7 @@ function AppContent() {
     }
     const tabId = activeTabIdRef.current;
     if (tabId !== null && conflictedTabsRef.current.has(tabId)) {
-      setConflictFocus((n) => n + 1);
+      setConflictFocus(tabId);
       return;
     }
     try {
@@ -1724,14 +1819,16 @@ function AppContent() {
     }
   }, [showToast, handleSaveAs, recordSave, markConflicted]);
 
-  // The two ways out of a conflict, from the ConflictBar. Both act on the tab in front, which
-  // is the only one the bar is ever drawn for. EXT-03.
+  // Conflict actions capture the tab and text when the user makes their choice.
   const handleConflictReload = useCallback(async () => {
     const tabId = activeTabIdRef.current;
-    const path = liveRef.current.filePath;
+    const { filePath: path, content: shown } = liveRef.current;
     if (tabId === null || !path) return;
     // loadFileDirect reuses this tab for the same path and installs the file as its baseline.
-    if (await loadFileDirect(path)) clearConflict(tabId);
+    if (await loadFileDirect(path, () => activeTabIdRef.current === tabId &&
+        liveRef.current.filePath === path && liveRef.current.content === shown)) {
+      clearConflict(tabId);
+    }
   }, [loadFileDirect, clearConflict]);
   const handleConflictKeepMine = useCallback(async () => {
     const tabId = activeTabIdRef.current;
@@ -1852,8 +1949,11 @@ function AppContent() {
 
 // Handle content change
   const handleContentChange = useCallback((newContent: string) => {
+    liveRef.current.content = newContent;
+    contentRef.current = newContent;
     setContent(newContent);
   }, []);
+  const getLiveContent = useCallback(() => liveRef.current.content, []);
 
   // Stable cursor + preview-line setters. Critical that these are useCallback
   // (not inline arrows): CodeEditor wires `onCursorChange` into a useEffect via
@@ -2230,14 +2330,16 @@ function AppContent() {
             fileName={fileName ?? "This file"}
             onReload={handleConflictReload}
             onKeepMine={handleConflictKeepMine}
-            focusSignal={conflictFocus}
+            onSaveCopy={handleConflictSaveCopy}
+            focusRequested={conflictFocus === activeTabId}
+            onFocusHandled={clearConflictFocus}
           />
         </div>
       )}
 
       {/* Startup update check; invisible unless an update is actually available. */}
       <Suspense fallback={null}>
-        <UpdateDialog confirmRestart={confirmRestart} />
+        <UpdateDialog confirmRestart={confirmRestart} onInstallFailed={resumeDraftRecovery} />
       </Suspense>
 
       {!hasFile ? (
@@ -2340,6 +2442,8 @@ function AppContent() {
                   filePath={filePath}
                   markdownBodyRef={previewRef}
                   onContentChange={handleContentChange}
+                  getLiveContent={getLiveContent}
+                  documentId={docSwapId}
                   onScrollFraction={onPreviewScrollFraction}
                   registerScroller={registerPreviewScroller}
                   onWikilinkClick={handleWikilinkClick}
@@ -2356,6 +2460,7 @@ function AppContent() {
               {previewFindOpen && (
                 <PreviewFindBar
                   rootRef={previewRef}
+                  documentId={docSwapId}
                   focusSignal={previewFindFocusSignal}
                   onClose={() => setPreviewFindOpen(false)}
                 />
@@ -2543,7 +2648,8 @@ function AppContent() {
             isOpen={showSettings}
             initialJson={settingsJson}
             onClose={handleCloseSettings}
-            onAiKeyPresenceChange={setHasAiKey}
+            onAiKeyChange={refreshAiKey}
+            onAiKeyError={(message) => showToast(message, "error")}
           />
         </Suspense>
       )}
